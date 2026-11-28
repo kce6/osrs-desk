@@ -3,9 +3,9 @@ window.CONFIG = {
   player: "Sir Greeks",
 
   // Weather location. Find coordinates by searching "<city> coordinates".
-  city: "Your City",          // label shown under the weather
-  lat: 40.71,
-  lon: -74.01,
+  city: "Dallas, TX",         // label shown under the weather
+  lat: 32.78,
+  lon: -96.80,
   units: "fahrenheit",        // "fahrenheit" or "celsius"
 
   clock24: false,             // true = 24-hour clock
