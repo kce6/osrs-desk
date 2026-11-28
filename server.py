@@ -1,0 +1,118 @@
+#!/usr/bin/env python3
+"""Tiny local server for the OSRS desk display (standard library only).
+
+  /                 -> serves this folder (index.html etc.)
+  /api/hiscores     -> proxies the OSRS hiscores JSON (Jagex sends no CORS headers)
+  /wiki/<file>      -> OSRS Wiki image, downloaded once and cached in ./cache
+
+Run:  python3 server.py      then open http://localhost:8080
+"""
+import http.server
+import json
+import os
+import re
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+PORT = 8080
+ROOT = os.path.dirname(os.path.abspath(__file__))
+CACHE = os.path.join(ROOT, "cache")
+UA = "osrs-desk-display/1.0 (personal Raspberry Pi dashboard)"
+HISCORE_URL = "https://secure.runescape.com/m=hiscore_oldschool/index_lite.json?player="
+WIKI_URL = "https://oldschool.runescape.wiki/images/"
+HISCORE_TTL = 120  # seconds; the page polls every few minutes anyway
+SAFE_NAME = re.compile(r"^[\w .'()&+-]{1,120}\.(gif|png|jpg|jpeg|webp)$", re.I)
+TYPES = {"gif": "image/gif", "png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "webp": "image/webp"}
+
+os.makedirs(CACHE, exist_ok=True)
+_hiscore_cache = {}  # player -> (time, bytes)
+_lock = threading.Lock()
+
+
+def fetch(url, timeout=15):
+    req = urllib.request.Request(url, headers={"User-Agent": UA})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read()
+
+
+class Handler(http.server.SimpleHTTPRequestHandler):
+    def __init__(self, *a, **kw):
+        super().__init__(*a, directory=ROOT, **kw)
+
+    def log_message(self, fmt, *args):
+        pass  # keep the Pi's journal quiet
+
+    def send_bytes(self, body, ctype, cache="no-store", status=200):
+        self.send_response(status)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", cache)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        url = urllib.parse.urlparse(self.path)
+        if url.path == "/api/hiscores":
+            return self.hiscores(urllib.parse.parse_qs(url.query).get("player", [""])[0])
+        if url.path.startswith("/wiki/"):
+            return self.wiki(urllib.parse.unquote(url.path[len("/wiki/"):]))
+        if url.path.startswith("/cache/") or url.path.endswith(".py"):
+            return self.send_error(404)
+        return super().do_GET()
+
+    def hiscores(self, player):
+        player = player.strip()[:12]
+        if not player:
+            return self.send_error(400, "player required")
+        now = time.time()
+        with _lock:
+            hit = _hiscore_cache.get(player)
+        if hit and now - hit[0] < HISCORE_TTL:
+            return self.send_bytes(hit[1], "application/json")
+        try:
+            body = fetch(HISCORE_URL + urllib.parse.quote(player))
+            json.loads(body)  # make sure it's real JSON before caching
+            with _lock:
+                _hiscore_cache[player] = (now, body)
+            return self.send_bytes(body, "application/json")
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                return self.send_error(404, "player not found")
+        except Exception:
+            pass
+        if hit:  # Jagex down: serve the last good copy
+            return self.send_bytes(hit[1], "application/json")
+        return self.send_error(502, "hiscores unreachable")
+
+    def wiki(self, name):
+        name = name.replace(" ", "_")
+        if not SAFE_NAME.match(name):
+            return self.send_error(400)
+        path = os.path.join(CACHE, name)
+        ctype = TYPES[name.rsplit(".", 1)[1].lower()]
+        if os.path.exists(path):
+            with open(path, "rb") as f:
+                return self.send_bytes(f.read(), ctype, "max-age=86400")
+        if os.path.exists(path + ".missing"):
+            return self.send_error(404)
+        try:
+            body = fetch(WIKI_URL + urllib.parse.quote(name))
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                open(path + ".missing", "w").close()
+            return self.send_error(404 if e.code == 404 else 502)
+        except Exception:
+            return self.send_error(502)
+        with open(path + ".tmp", "wb") as f:
+            f.write(body)
+        os.replace(path + ".tmp", path)
+        return self.send_bytes(body, ctype, "max-age=86400")
+
+
+if __name__ == "__main__":
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
+    print(f"OSRS desk display on http://localhost:{PORT}")
+    server.serve_forever()

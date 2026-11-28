@@ -1,0 +1,15 @@
+# systemd *user* service for server.py.
+# Install:  mkdir -p ~/.config/systemd/user && cp pi/osrs-desk.service ~/.config/systemd/user/
+#           systemctl --user enable --now osrs-desk
+[Unit]
+Description=OSRS desk display server
+After=network-online.target
+
+[Service]
+WorkingDirectory=%h/osrs-desk
+ExecStart=/usr/bin/python3 %h/osrs-desk/server.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target
