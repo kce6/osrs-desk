@@ -10,10 +10,17 @@ window.CONFIG = {
 
   clock24: false,             // true = 24-hour clock
 
+  // Clan shown on the clan page: part of its Wise Old Man group name.
+  // Leave "" to use the biggest group the player is in.
+  clan: "RS Generals",
+
   sceneSeconds: 12,           // how long each animation stays on screen
-  statsEvery: 6,              // show the boss/stats page after this many animations
-  statsSeconds: 20,           // how long the stats page stays on screen
+  statsEvery: 6,              // show an info page after this many animations
+  statsSeconds: 20,           // how long each info page stays on screen
+  infoPages: ["stats", "gains", "pets", "clan"],  // info pages, shown in turn
 
   hiscoreRefreshMinutes: 10,
   weatherRefreshMinutes: 15,
+  womRefreshMinutes: 60,      // Wise Old Man (gains, clan, competitions)
+  womUpdateHours: 6,          // ask Wise Old Man to re-check the hiscores this often
 };

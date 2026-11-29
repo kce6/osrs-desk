@@ -40,6 +40,8 @@
     "King Black Dragon": "KBD", "Kalphite Queen": "Kalphite Queen", "The Hueycoatl": "Hueycoatl",
     "Dagannoth Prime": "Dag Prime", "Dagannoth Rex": "Dag Rex", "Dagannoth Supreme": "Dag Supreme",
     "Chaos Fanatic": "Chaos Fanatic", "The Royal Titans": "Royal Titans", "The Fractured Archive": "Fractured Archive",
+    "Chambers of Xeric: Challenge Mode": "CoX: Challenge Mode", "Theatre of Blood: Hard Mode": "ToB: Hard Mode",
+    "Tombs of Amascut: Expert Mode": "ToA: Expert Mode",
   };
   // Hiscore names whose wiki icon file is named differently.
   const BOSS_ICON = {
@@ -298,17 +300,262 @@
       queue.push({ type: "max" });
       order.forEach((s, i) => {
         queue.push({ type: "skill", skill: s });
-        if ((i + 1) % C.statsEvery === 0) queue.push({ type: "stats" });
+        if ((i + 1) % C.statsEvery === 0) queue.push({ type: "info" });
       });
     }
     return queue[0];
   }
-  function nextScene() { peekScene(); return queue.shift(); }
 
+  // Info pages take turns; pages that need Wise Old Man are skipped if it's unreachable.
+  let infoIdx = 0;
+  const available = (t) => (t === "gains" || t === "clan") ? !!(wom && (t === "gains" ? wom.week : wom.group)) : true;
+  function nextScene() {
+    peekScene();
+    const sc = queue.shift();
+    if (sc.type !== "info") return sc;
+    for (let k = 0; k < C.infoPages.length; k++) {
+      const t = C.infoPages[(infoIdx + k) % C.infoPages.length];
+      if (available(t)) { infoIdx = (infoIdx + k + 1) % C.infoPages.length; return { type: t }; }
+    }
+    return { type: "stats" };
+  }
+
+  const INFO_SCENES = { stats: () => statsScene(), gains: () => gainsScene(), pets: () => petsScene(), clan: () => clanScene() };
   function sceneHtml(sc) {
-    if (sc.type === "stats") return statsScene();
+    if (INFO_SCENES[sc.type]) return INFO_SCENES[sc.type]();
     if (sc.type === "max") return maxScene();
     return skillScene(sc.skill);
+  }
+
+  /* ---------------- Wise Old Man: gains, clan, competitions ---------------- */
+  const WOM = "https://api.wiseoldman.net/v2";
+  const womName = () => C.player.toLowerCase();
+  let wom = null;
+
+  async function womGet(path) {
+    const r = await fetch(WOM + path);
+    if (!r.ok) throw new Error(`${path}: ${r.status}`);
+    return r.json();
+  }
+
+  async function loadWom() {
+    const u = encodeURIComponent(womName());
+    try {
+      const [week, month, groups, comps] = await Promise.all([
+        womGet(`/players/${u}/gained?period=week`),
+        womGet(`/players/${u}/gained?period=month`),
+        womGet(`/players/${u}/groups`),
+        womGet(`/players/${u}/competitions`),
+      ]);
+      const next = { week, month, group: null, comp: null };
+
+      // Clan: the configured one, else the biggest group.
+      const want = (C.clan || "").toLowerCase();
+      const mem = groups.find((m) => want && m.group.name.toLowerCase().includes(want)) ||
+        groups.slice().sort((a, b) => b.group.memberCount - a.group.memberCount)[0];
+      if (mem) {
+        const [ovr, ehb] = await Promise.all([
+          womGet(`/groups/${mem.group.id}/hiscores?metric=overall&limit=1000`),
+          womGet(`/groups/${mem.group.id}/hiscores?metric=ehb&limit=1000`),
+        ]);
+        const rankIn = (list) => list.findIndex((r) => r.player.username === womName()) + 1;
+        const lb = (r, i) => ({ place: i + 1, name: r.player.displayName, value: r.data.value, me: r.player.username === womName() });
+        next.group = {
+          ...mem.group, role: mem.role,
+          ranked: ovr.length, xpRank: rankIn(ovr), ehbRank: rankIn(ehb),
+          ehbBoard: ehb.map(lb).filter((r, i) => i < 4 || r.me),
+        };
+      }
+
+      // Competition: running now, else the next upcoming one, else the latest finished.
+      const now = Date.now();
+      const cs = comps.map((c) => c.competition);
+      const running = cs.find((c) => Date.parse(c.startsAt) <= now && now < Date.parse(c.endsAt));
+      const upcoming = cs.filter((c) => Date.parse(c.startsAt) > now)
+        .sort((a, b) => Date.parse(a.startsAt) - Date.parse(b.startsAt))[0];
+      const latest = cs.filter((c) => Date.parse(c.endsAt) <= now)
+        .sort((a, b) => Date.parse(b.endsAt) - Date.parse(a.endsAt))[0];
+      const pick = running || upcoming || latest;
+      if (pick) next.comp = await womGet(`/competitions/${pick.id}`);
+
+      wom = next;
+    } catch (e) {
+      // keep the previous data; pages that need it are skipped if we never got any
+      console.warn("Wise Old Man load failed:", e);
+    }
+  }
+
+  // Wise Old Man only refreshes a player when asked. Ask every few hours.
+  function womUpdate() {
+    if (LOCAL_FILE) return;
+    fetch(`${WOM}/players/${encodeURIComponent(womName())}`, { method: "POST" }).catch(() => {});
+  }
+
+  // WOM metric keys ("general_graardor") -> hiscore names ("General Graardor").
+  const norm = (s) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+  function metricName(key) {
+    const hit = hs && [...hs.activities, ...hs.skills].find((a) => norm(a.name) === norm(key));
+    return hit ? hit.name : key.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+  }
+  const bossIcon = (name) => BOSS_ICON[MERGE[name] || name] || `${name} icon.png`;
+  const hrs = (h) => `${h >= 100 ? fmt(Math.round(h)) : h.toFixed(1)} h`;
+  const shortDate = (iso) => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  const stripEmoji = (s) => s.replace(/[^\p{L}\p{N}\s'&().,!-]/gu, "").replace(/\s+/g, " ").trim();
+
+  function gainsScene() {
+    const sum = (d) => {
+      const skills = Object.entries(d.data.skills)
+        .filter(([k]) => k !== "overall" && k !== "sailing")
+        .map(([k, v]) => ({ name: metricName(k), gained: v.experience.gained }))
+        .filter((x) => x.gained > 0).sort((a, b) => b.gained - a.gained);
+      const bosses = Object.entries(d.data.bosses)
+        .map(([k, v]) => ({ name: metricName(k), gained: v.kills.gained }))
+        .filter((x) => x.gained > 0).sort((a, b) => b.gained - a.gained);
+      return {
+        xp: skills.reduce((n, s) => n + s.gained, 0),
+        kills: bosses.reduce((n, b) => n + b.gained, 0),
+        ehb: d.data.computed.ehb.value.gained,
+        skills, bosses,
+      };
+    };
+    const w = sum(wom.week), m = sum(wom.month);
+    const list = (items, icon, fmtv) => items.length
+      ? items.slice(0, 7).map((x) => `
+          <div class="row">${img(icon(x.name))}<div class="nm">${SHORT[x.name] || x.name}</div>
+          <div class="kc">+${fmtv(x.gained)}</div></div>`).join("")
+      : `<div class="empty">Nothing this month yet</div>`;
+
+    return `
+      <div class="view info-view">
+        <h2>Gains <span class="sub">tracked by Wise Old Man · last checked ${shortDate(wom.month.endsAt)}</span></h2>
+        <div class="tiles five">
+          <div class="note"><div class="v">${fmt(w.xp)}</div><div class="k">XP this week</div></div>
+          <div class="note"><div class="v">${fmt(m.xp)}</div><div class="k">XP this month</div></div>
+          <div class="note"><div class="v">${fmt(w.kills)}</div><div class="k">Boss kills this week</div></div>
+          <div class="note"><div class="v">${fmt(m.kills)}</div><div class="k">Boss kills this month</div></div>
+          <div class="note"><div class="v">${hrs(m.ehb)}</div><div class="k">Boss hours this month</div></div>
+        </div>
+        <div class="cols">
+          <div><h3>Bosses this month</h3>${list(m.bosses, bossIcon, fmt)}</div>
+          <div><h3>Skills this month</h3>${list(m.skills, (n) => `${n} icon.png`, fmt)}</div>
+        </div>
+      </div>`;
+  }
+
+  // Pet drop rates (1 in N), from the OSRS Wiki "Pet" page. Raids/variable-rate pets left out.
+  const PETS = {
+    "Sarachnis": ["Sraracha", 3000], "General Graardor": ["Pet General Graardor", 5000],
+    "Giant Mole": ["Baby Mole", 3000], "Commander Zilyana": ["Pet Zilyana", 5000],
+    "Kree'Arra": ["Pet Kree'arra", 5000], "K'ril Tsutsaroth": ["Pet K'ril Tsutsaroth", 5000],
+    "Vorkath": ["Vorki", 3000], "Kraken": ["Pet Kraken", 3000], "Callisto": ["Callisto cub", 1500],
+    "Venenatis": ["Venenatis spiderling", 1500], "Vet'ion": ["Vet'ion Jr.", 1500],
+    "Corporeal Beast": ["Pet dark core", 5000], "Nex": ["Nexling", 500],
+    "Grotesque Guardians": ["Noon", 3000], "Chaos Fanatic": ["Pet chaos elemental", 1000],
+    "Chaos Elemental": ["Pet chaos elemental", 300], "Thermonuclear Smoke Devil": ["Pet smoke devil", 3000],
+    "Zulrah": ["Pet snakeling", 4000], "Phantom Muspah": ["Muphin", 2500], "Cerberus": ["Hellpuppy", 3000],
+    "Alchemical Hydra": ["Ikkle Hydra", 3000], "Vardorvis": ["Butch", 3000], "Duke Sucellus": ["Baron", 2500],
+    "The Leviathan": ["Lil'viathan", 2500], "The Whisperer": ["Wisp", 2000], "Yama": ["Yami", 2500],
+    "The Hueycoatl": ["Huberte", 400], "Amoxliatl": ["Moxi", 3000], "King Black Dragon": ["Prince Black Dragon", 3000],
+    "Kalphite Queen": ["Kalphite Princess", 3000], "Dagannoth Prime": ["Pet Dagannoth Prime", 5000],
+    "Dagannoth Rex": ["Pet Dagannoth Rex", 5000], "Dagannoth Supreme": ["Pet Dagannoth Supreme", 5000],
+    "Abyssal Sire": ["Abyssal orphan", 2560], "Skotizo": ["Skotos", 65], "TzTok-Jad": ["TzRek-Jad", 200],
+    "TzKal-Zuk": ["Jal-nib-rek", 100], "Zalcano": ["Smolcano", 2250],
+  };
+
+  function petsScene() {
+    const rows = hs.activities
+      .filter((a) => a.score > 0 && PETS[a.name])
+      .map((a) => {
+        const [pet, rate] = PETS[a.name];
+        return { name: a.name, pet, rate, kc: a.score, x: a.score / rate, p: 1 - Math.pow(1 - 1 / rate, a.score) };
+      })
+      .sort((a, b) => b.x - a.x);
+    const expected = rows.reduce((n, r) => n + r.x, 0);
+    const past = rows.filter((r) => r.x >= 1).length;
+    const MAX = 2; // bar scale: full bar = 2x the drop rate
+
+    return `
+      <div class="view info-view">
+        <h2>Pet odds <span class="sub">kill count vs. pet drop rate</span></h2>
+        <div class="tiles three">
+          <div class="note"><div class="v">${expected.toFixed(1)}</div><div class="k">Pets expected by now</div></div>
+          <div class="note"><div class="v">${past}</div><div class="k">Bosses past the drop rate</div></div>
+          <div class="note"><div class="v">${rows[0] ? (rows[0].x).toFixed(2) + "×" : "—"}</div><div class="k">Most kills vs. rate${rows[0] ? " · " + (SHORT[rows[0].name] || rows[0].name) : ""}</div></div>
+        </div>
+        <div class="pets">
+          ${rows.slice(0, 8).map((r) => `
+            <div class="pet">
+              ${img(bossIcon(r.name))}
+              <div class="nm">${SHORT[r.name] || r.name}<small>${r.pet} · 1/${fmt(r.rate)}</small></div>
+              <div class="kcs">${fmt(r.kc)} kc</div>
+              <div class="pbar"><div class="fill${r.x >= 1 ? " over" : ""}" style="width:${Math.min(100, (r.x / MAX) * 100).toFixed(1)}%"></div><div class="mark"></div></div>
+              <div class="pct">${r.x.toFixed(2)}×<small>${Math.round(r.p * 100)}% odds</small></div>
+            </div>`).join("")}
+        </div>
+        <div class="foot">“odds” = chance of at least one pet in that many kills. The hiscores don't show which pets he actually has.</div>
+      </div>`;
+  }
+
+  function clanScene() {
+    const g = wom.group, c = wom.comp;
+    const me = womName();
+    const role = (g.role || "member").replace(/_/g, " ").replace(/^\w/, (x) => x.toUpperCase());
+    const metric = c ? ({ ehb: "Boss hours (EHB)", ehp: "Skilling hours (EHP)", overall: "Overall XP" }[c.metric] || metricName(c.metric)) : "";
+    const val = (v) => c && (c.metric === "ehb" || c.metric === "ehp") ? hrs(v) : fmt(Math.round(v));
+
+    let compHtml = `<div class="empty">No clan competitions yet</div>`;
+    if (c) {
+      const now = Date.now(), s = Date.parse(c.startsAt), e = Date.parse(c.endsAt);
+      const status = now < s ? `Starts ${shortDate(c.startsAt)}` : now < e ? `Live · ends ${shortDate(c.endsAt)}` : `Finished ${shortDate(c.endsAt)}`;
+      const parts = c.participations.slice().sort((a, b) => b.progress.gained - a.progress.gained);
+      const mine = parts.find((p) => p.player.username === me);
+      const myPlace = mine ? parts.indexOf(mine) + 1 : 0;
+      let body;
+      if (c.type === "team") {
+        const teams = {};
+        parts.forEach((p) => { teams[p.teamName] = (teams[p.teamName] || 0) + p.progress.gained; });
+        const order = Object.entries(teams).sort((a, b) => b[1] - a[1]);
+        const top = order[0][1] || 1;
+        body = order.slice(0, 6).map(([t, v], i) => `
+          <div class="team${mine && t === mine.teamName ? " mine" : ""}">
+            <div class="nm">${i === 0 && now >= e ? "★ " : ""}${t}</div>
+            <div class="tbar"><div class="fill" style="width:${(v / top * 100).toFixed(1)}%"></div></div>
+            <div class="kc">${val(v)}</div>
+          </div>`).join("");
+        if (mine) {
+          const won = now >= e && order[0][0] === mine.teamName;
+          body += `<div class="mine-line">${won ? `<b>${mine.teamName} won!</b> ` : ""}${C.player} added <b>${val(mine.progress.gained)}</b> · #${myPlace} of ${parts.length} players</div>`;
+        }
+      } else {
+        const rowsHtml = (list, offset) => list.map((p, i) => `
+          <div class="row${p.player.username === me ? " mine" : ""}"><div class="pl">#${offset + i + 1}</div>
+          <div class="nm">${p.player.displayName}</div><div class="kc">+${val(p.progress.gained)}</div></div>`).join("");
+        body = rowsHtml(parts.slice(0, 8), 0);
+        if (mine && myPlace > 8) body += `<div class="gap">…</div>` + rowsHtml([mine], myPlace - 1);
+      }
+      compHtml = `
+        <div class="comp-title">${stripEmoji(c.title)}</div>
+        <div class="comp-meta">${metric} · ${status} · ${c.participations.length} players</div>
+        <div class="comp-body">${body}</div>`;
+    }
+
+    return `
+      <div class="view info-view">
+        <h2>${stripEmoji(g.name)} <span class="sub">${g.clanChat ? "Clan chat: " + g.clanChat + " · " : ""}${fmt(g.memberCount)} members</span></h2>
+        <div class="tiles four">
+          <div class="note"><div class="v small">${role}</div><div class="k">Clan rank</div></div>
+          <div class="note"><div class="v">${g.ehbRank ? "#" + g.ehbRank : "—"}</div><div class="k">Boss hours in clan</div></div>
+          <div class="note"><div class="v">${g.xpRank ? "#" + g.xpRank : "—"}</div><div class="k">Total XP in clan</div></div>
+          <div class="note"><div class="v">${fmt(g.ranked)}</div><div class="k">Members ranked</div></div>
+        </div>
+        <h3>${c && Date.now() < Date.parse(c.endsAt) ? "Current competition" : "Latest competition"}</h3>
+        <div class="comp">${compHtml}</div>
+        <h3>Clan boss hours leaderboard</h3>
+        ${g.ehbBoard.map((r, i, a) => `
+          ${i > 0 && r.place - a[i - 1].place > 1 ? `<div class="gap">…</div>` : ""}
+          <div class="row compact${r.me ? " mine" : ""}"><div class="pl">#${r.place}</div>
+          <div class="nm">${r.name}</div><div class="kc">${hrs(r.value)}</div></div>`).join("")}
+      </div>`;
   }
 
   // Preload the next GIF so it starts instantly.
@@ -323,7 +570,7 @@
     if (old) { old.classList.add("out"); setTimeout(() => old.remove(), 500); }
     stage.insertAdjacentHTML("beforeend", sceneHtml(sc));
 
-    const secs = sc.type === "stats" ? C.statsSeconds : C.sceneSeconds;
+    const secs = INFO_SCENES[sc.type] ? C.statsSeconds : C.sceneSeconds;
     const bar = $("timer-bar");
     bar.style.transition = "none";
     bar.style.width = "0";
@@ -338,7 +585,7 @@
   }
 
   function forcedScene() {
-    if (FORCED === "stats") return { type: "stats" };
+    if (INFO_SCENES[FORCED] && available(FORCED)) return { type: FORCED };
     if (FORCED === "max") return { type: "max" };
     const s = SKILLS.find((k) => k.name.toLowerCase() === FORCED.toLowerCase());
     return s ? { type: "skill", skill: s } : { type: "max" };
@@ -353,8 +600,11 @@
     loadWeather();
     setInterval(loadWeather, C.weatherRefreshMinutes * 60000);
 
-    await loadHiscores();
+    womUpdate();
+    setInterval(womUpdate, C.womUpdateHours * 3600000);
+    await Promise.all([loadHiscores(), loadWom()]);
     setInterval(loadHiscores, C.hiscoreRefreshMinutes * 60000);
+    setInterval(loadWom, C.womRefreshMinutes * 60000);
     setInterval(renderUpdated, 30000);
 
     // Wait until the first hiscore load succeeds before starting the slideshow.

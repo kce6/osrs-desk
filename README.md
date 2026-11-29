@@ -14,7 +14,9 @@ Chromium (kiosk)  ──►  server.py on localhost:8080
                          ├─ /                → index.html, app.js, style.css, config.js
                          ├─ /api/hiscores    → proxies the OSRS hiscores JSON (Jagex sends no CORS headers)
                          └─ /wiki/<file>     → OSRS Wiki images, downloaded once and cached in ./cache
-Weather comes straight from Open-Meteo (free, no API key).
+Straight from the browser (both allow cross-origin requests, no API key):
+  Open-Meteo        → weather
+  Wise Old Man API  → gains, clan, competitions (~7 requests/hour; their limit is 20/min)
 ```
 
 No build step and no dependencies: plain HTML/CSS/JS and a Python
@@ -22,8 +24,8 @@ standard-library server.
 
 | File | What it does |
 |---|---|
-| `config.js` | Player name, weather location, units, clock format, timings |
-| `app.js` | Clock, weather, hiscores polling, scene rotation |
+| `config.js` | Player name, clan, weather location, units, clock format, timings |
+| `app.js` | Clock, weather, hiscores + Wise Old Man polling, scenes and rotation |
 | `style.css` | The OSRS-style interface |
 | `server.py` | Static files + hiscores proxy + wiki image cache |
 | `sample-data.js` | A hiscores snapshot used only when `index.html` is opened directly as a file |
@@ -33,9 +35,31 @@ standard-library server.
 
 * **Max cape** intro, then each skillcape emote in random order (12 s each),
   with that skill's XP, rank and progress to 200M.
-* **Stats page** every 6 skills: skills tab, top 10 boss kill counts (raid hard
-  modes merged in), total boss kills, raids, Inferno cape and collection log.
+* Every 6 skills, one **info page**, taking turns (`infoPages` in `config.js`):
+  * **Stats:** skills tab, top 10 boss kill counts (raid hard modes merged in),
+    total boss kills, raids, Inferno cape and collection log.
+  * **Gains:** XP and boss kills this week and month, top bosses and skills
+    gained (Wise Old Man).
+  * **Pet odds:** kill count against each boss's pet drop rate (rates from the
+    OSRS Wiki "Pet" page, hard-coded in `app.js`). Shows odds only; the
+    hiscores don't say which pets you own.
+  * **Clan:** your Wise Old Man group, your rank in it, the current or latest
+    competition, and the clan boss-hours leaderboard.
+* Pages that need Wise Old Man are skipped if it can't be reached.
+* The page asks Wise Old Man to re-check the hiscores every 6 hours, since it
+  only updates a player when someone asks.
 * Sailing is deliberately left out.
+
+### Ideas not built yet
+
+* **Live loot / level-up feed:** the [Dink](https://github.com/pajlads/DinkPlugin)
+  RuneLite plugin can post drops, pets, levels and collection log slots to any
+  webhook URL. Point it at the Pi (`server.py` would need a POST endpoint and
+  to listen on the LAN instead of `127.0.0.1`).
+* **Collection log page:** sync it to TempleOSRS with their RuneLite plugin,
+  then read `templeosrs.com/api/collection-log/...`.
+* Quests / diaries / combat achievements: the WikiSync API exists, but the
+  wiki asks third-party projects not to build on it.
 
 ## Change things
 
@@ -43,7 +67,8 @@ Edit `config.js` and reload. To change the player, just change `player`.
 
 Preview a single scene on any computer by opening `index.html` directly (uses
 the sample data), optionally with a hash:
-`index.html#scene=stats`, `#scene=max`, `#scene=Mining`.
+`index.html#scene=stats`, `#scene=gains`, `#scene=pets`, `#scene=clan`,
+`#scene=max`, `#scene=Mining`.
 
 Run it with live data on any computer with Python 3:
 
