@@ -439,6 +439,14 @@
   function setupInput() {
     let down = null, pressTimer = null, longPressed = false;
     document.addEventListener("pointerdown", (ev) => {
+      down = null;
+      clearTimeout(pressTimer);
+      if (wakeIfNight()) return;                       // first tap at night just wakes the screen
+      if (watchOpen) {                                 // watchlist editor handles its own buttons
+        const btn = ev.target.closest("[data-w]");
+        if (btn) watchAction(btn);
+        return;
+      }
       down = { x: ev.clientX, y: ev.clientY, target: ev.target };
       longPressed = false;
       clearTimeout(pressTimer);
@@ -457,8 +465,12 @@
       if (Math.hypot(dx, dy) > 15) return;
       if (editing) return editTap(target);
       if (target.closest('.slot[data-widget="stage"]')) nextNow();
+      else if (target.closest('.slot[data-widget="ticker"]')) openWatch();
     });
     document.addEventListener("keydown", (ev) => {
+      if (wakeIfNight()) return;
+      if (watchOpen) return watchKey(ev);
+      if (ev.key === "g") return openWatch();
       if (ev.key === "ArrowRight") cycleLayout(1);
       else if (ev.key === "ArrowLeft") cycleLayout(-1);
       else if (ev.key === " ") nextNow();
@@ -857,6 +869,225 @@
     return s ? { type: "skill", skill: s } : { type: "max" };
   }
 
+  /* ---------------- Grand Exchange ticker ----------------
+     Prices from the OSRS Wiki real-time prices API (via server.py on the Pi).
+       mapping     -> every tradeable item (id, name, icon); used for search
+       latest      -> current instant-buy/sell prices for all items
+       timeseries  -> hourly history per watched item, for the 24h change
+     The watchlist is saved in localStorage; config.ticker.items is the default.
+  */
+  const PRICES = LOCAL_FILE ? "https://prices.runescape.wiki/api/v1/osrs" : "/api/prices";
+  const WATCH_KEY = "osrsDeskWatch";
+  const ge = { items: null, byId: {}, latest: {}, change: {}, watch: [] };
+
+  async function pricesGet(path) {
+    const r = await fetch(`${PRICES}/${path}`);
+    if (!r.ok) throw new Error(`${path}: ${r.status}`);
+    return r.json();
+  }
+
+  async function loadMapping() {
+    try {
+      ge.items = await pricesGet("mapping");
+      ge.byId = {};
+      for (const it of ge.items) ge.byId[it.id] = it;
+      const savedWatch = JSON.parse(localStorage.getItem(WATCH_KEY) || "null");
+      if (Array.isArray(savedWatch)) ge.watch = savedWatch.filter((id) => ge.byId[id]);
+      else {
+        const lower = (s) => s.toLowerCase();
+        ge.watch = (C.ticker.items || [])
+          .map((n) => ge.items.find((it) => lower(it.name) === lower(n)))
+          .filter(Boolean).map((it) => it.id);
+      }
+      await loadPrices();
+    } catch (e) {
+      console.warn("GE mapping load failed:", e);
+    }
+  }
+
+  const mid = (p) => p ? (p.high && p.low ? (p.high + p.low) / 2 : p.high || p.low) : null;
+  const avgMid = (pt) => pt.avgHighPrice && pt.avgLowPrice ? (pt.avgHighPrice + pt.avgLowPrice) / 2 : pt.avgHighPrice || pt.avgLowPrice;
+
+  let changeLoadedAt = 0;
+  async function loadPrices() {
+    if (!ge.items) return;
+    try {
+      ge.latest = (await pricesGet("latest")).data;
+    } catch (e) { /* keep last prices */ }
+    // 24h change: refresh every 30 minutes (one small request per watched item).
+    if (Date.now() - changeLoadedAt > 30 * 60000) {
+      changeLoadedAt = Date.now();
+      await Promise.all(ge.watch.map((id) => loadChange(id)));
+    }
+    updateWidgets();
+  }
+
+  async function loadChange(id) {
+    try {
+      const pts = (await pricesGet(`timeseries?timestep=1h&id=${id}`)).data;
+      const target = Date.now() / 1000 - 86400;
+      const past = pts.filter((p) => p.timestamp <= target && avgMid(p)).pop();
+      if (past) ge.change[id] = avgMid(past);
+    } catch (e) { /* no change shown for this item */ }
+  }
+
+  const gp = (n) => n >= 1e9 ? (n / 1e9).toFixed(2) + "B"
+    : n >= 1e7 ? (n / 1e6).toFixed(1) + "M"
+    : n >= 1e6 ? (n / 1e6).toFixed(2) + "M"
+    : n >= 1e5 ? Math.round(n / 1e3) + "K"
+    : fmt(Math.round(n));
+
+  function tickerItemHtml(id) {
+    const it = ge.byId[id], price = mid(ge.latest[id]);
+    if (!it) return "";
+    const past = ge.change[id];
+    let chg = "";
+    if (price && past) {
+      const pct = (price - past) / past * 100;
+      const cls = pct > 0.05 ? "up" : pct < -0.05 ? "down" : "flat";
+      chg = `<span class="chg ${cls}">${pct > 0.05 ? "▲" : pct < -0.05 ? "▼" : "•"} ${Math.abs(pct).toFixed(1)}%</span>`;
+    }
+    return `<span class="tk">${img(it.icon)}<span class="tn">${it.name}</span><span class="tp">${price ? gp(price) : "—"}</span>${chg}</span>`;
+  }
+
+  WIDGETS.ticker = {
+    title: "GE ticker",
+    html() {
+      if (!ge.items) return `<div class="w-ticker"><span class="ge-tag">GE</span><span class="dim">Loading prices…</span></div>`;
+      if (!ge.watch.length) return `<div class="w-ticker"><span class="ge-tag">GE</span><span class="dim">Tap to add items to watch</span></div>`;
+      const items = ge.watch.map(tickerItemHtml).join("");
+      // Continuous scroll: the negative delay keeps the position steady across re-renders.
+      const dur = Math.max(20, ge.watch.length * C.ticker.secondsPerItem);
+      const delay = ((Date.now() / 1000) % dur).toFixed(1);
+      return `
+        <div class="w-ticker">
+          <span class="ge-tag">GE</span>
+          <div class="tk-window"><div class="tk-track" style="animation-duration:${dur}s;animation-delay:-${delay}s">${items}${items}</div></div>
+        </div>`;
+    },
+  };
+
+  /* ---------------- watchlist editor (tap the ticker) ---------------- */
+  let watchOpen = false, query = "";
+
+  function saveWatch() {
+    localStorage.setItem(WATCH_KEY, JSON.stringify(ge.watch));
+    changeLoadedAt = 0;          // fetch 24h change for any new items
+    loadPrices();
+  }
+
+  function searchItems(q) {
+    q = q.trim().toLowerCase();
+    if (q.length < 2 || !ge.items) return [];
+    const words = q.split(/\s+/);
+    return ge.items
+      .filter((it) => { const n = it.name.toLowerCase(); return words.every((w) => n.includes(w)); })
+      .map((it) => {
+        const n = it.name.toLowerCase();
+        const score = (n === q ? 0 : n.startsWith(q) ? 1 : n.split(/[\s(]/).some((w) => w.startsWith(words[0])) ? 2 : 3);
+        return { it, score };
+      })
+      .sort((a, b) => a.score - b.score || a.it.name.length - b.it.name.length || a.it.name.localeCompare(b.it.name))
+      .slice(0, 6)
+      .map((x) => x.it);
+  }
+
+  const KEYS = ["QWERTYUIOP", "ASDFGHJKL'", "ZXCVBNM()-"];
+  function renderWatch() {
+    const w = $("watch");
+    const results = searchItems(query);
+    w.innerHTML = `
+      <div class="wl-box">
+        <div class="wl-head"><h2>GE ticker watchlist</h2><button data-w="close">Done</button></div>
+        <div class="wl-current">
+          ${ge.watch.length ? ge.watch.map((id) => `<span class="chip">${img(ge.byId[id].icon)}${ge.byId[id].name}<button data-w="remove" data-id="${id}">✕</button></span>`).join("")
+            : `<span class="dim">Nothing watched yet</span>`}
+        </div>
+        <div class="wl-search"><span class="q">${query || '<span class="dim">Type an item name…</span>'}</span><span class="caret"></span></div>
+        <div class="wl-results">
+          ${results.map((it) => {
+            const on = ge.watch.includes(it.id);
+            return `<button class="res${on ? " on" : ""}" data-w="${on ? "remove" : "add"}" data-id="${it.id}">
+              ${img(it.icon)}<span class="rn">${it.name}</span><span class="rp">${mid(ge.latest[it.id]) ? gp(mid(ge.latest[it.id])) : ""}</span><span class="ra">${on ? "✓" : "+"}</span></button>`;
+          }).join("") || (query.trim().length >= 2 ? `<div class="dim">No matching items</div>` : "")}
+        </div>
+        <div class="wl-keys">
+          ${KEYS.map((row) => `<div class="krow">${[...row].map((k) => `<button data-w="key" data-k="${k}">${k}</button>`).join("")}</div>`).join("")}
+          <div class="krow"><button class="wide" data-w="key" data-k=" ">space</button><button data-w="back">⌫</button><button data-w="clear">clear</button></div>
+        </div>
+      </div>`;
+  }
+
+  function openWatch() {
+    if (!ge.items) { toast("Prices still loading…"); return; }
+    watchOpen = true; query = params.get("q") || "";   // #watch=1&q=... is a preview hook
+    document.body.classList.add("watching");
+    renderWatch();
+  }
+  function closeWatch() {
+    watchOpen = false;
+    document.body.classList.remove("watching");
+    $("watch").innerHTML = "";
+  }
+
+  function watchAction(btn) {
+    const id = Number(btn.dataset.id);
+    switch (btn.dataset.w) {
+      case "close": return closeWatch();
+      case "key": query += btn.dataset.k.toLowerCase(); break;
+      case "back": query = query.slice(0, -1); break;
+      case "clear": query = ""; break;
+      case "add": if (!ge.watch.includes(id)) { ge.watch.push(id); saveWatch(); } break;
+      case "remove": ge.watch = ge.watch.filter((x) => x !== id); saveWatch(); break;
+    }
+    renderWatch();
+  }
+
+  function watchKey(ev) {
+    if (ev.key === "Escape" || ev.key === "Enter") return closeWatch();
+    if (ev.key === "Backspace") query = query.slice(0, -1);
+    else if (ev.key.length === 1) query += ev.key.toLowerCase();
+    else return;
+    renderWatch();
+  }
+
+  /* ---------------- night mode ----------------
+     Between night.start and night.end the screen goes dark:
+       "clock" = black screen with a dim clock, "dim" = everything dimmed, "off" = black.
+     Tapping the screen at night wakes it for night.wakeMinutes.
+  */
+  let wakeUntil = 0;
+  const minutesOf = (hhmm) => { const [h, m] = hhmm.split(":").map(Number); return h * 60 + m; };
+  function isNightTime() {
+    const N = C.night;
+    if (params.get("night")) return true;
+    if (!N || !N.enabled) return false;
+    const d = new Date(), now = d.getHours() * 60 + d.getMinutes();
+    const s = minutesOf(N.start), e = minutesOf(N.end);
+    return s <= e ? (now >= s && now < e) : (now >= s || now < e);
+  }
+  const nightActive = () => isNightTime() && Date.now() >= wakeUntil;
+
+  function applyNight() {
+    const on = nightActive();
+    const el = $("night");
+    document.body.classList.toggle("night", on);
+    if (!on) { el.innerHTML = ""; return; }
+    const mode = C.night.mode || "clock";
+    el.dataset.mode = mode;
+    el.style.setProperty("--night-dim", String(C.night.dim));
+    el.innerHTML = mode === "clock" ? WIDGETS.clock.html() : "";
+  }
+
+  // Returns true if the tap was used to wake the screen.
+  function wakeIfNight() {
+    if (!nightActive()) return false;
+    wakeUntil = Date.now() + C.night.wakeMinutes * 60000;
+    applyNight();
+    toast(`Awake for ${C.night.wakeMinutes} min`);
+    return true;
+  }
+
   /* ---------------- start ---------------- */
   async function start() {
     buildStage();
@@ -865,6 +1096,12 @@
     setupInput();
     if (params.get("edit")) setEditing(true);
     setInterval(() => updateWidgets(true), 1000);
+    applyNight();
+    setInterval(() => { applyNight(); }, 15000);
+    loadMapping();
+    setInterval(() => { if (ge.items) loadPrices(); else loadMapping(); }, C.ticker.refreshMinutes * 60000);
+    setInterval(loadMapping, 24 * 3600000);   // new items appear in the GE occasionally
+    if (params.get("watch")) setTimeout(openWatch, 3000);
     loadWeather();
     setInterval(loadWeather, C.weatherRefreshMinutes * 60000);
 

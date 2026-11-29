@@ -4,6 +4,8 @@
   /                 -> serves this folder (index.html etc.)
   /api/hiscores     -> proxies the OSRS hiscores JSON (Jagex sends no CORS headers)
   /wiki/<file>      -> OSRS Wiki image, downloaded once and cached in ./cache
+  /api/prices/<ep>  -> OSRS Wiki real-time GE prices (mapping, latest, timeseries),
+                       cached, with the descriptive User-Agent the wiki asks for
 
 Run:  python3 server.py      then open http://localhost:8080
 """
@@ -24,6 +26,14 @@ UA = "osrs-desk-display/1.0 (personal Raspberry Pi dashboard)"
 HISCORE_URL = "https://secure.runescape.com/m=hiscore_oldschool/index_lite.json?player="
 WIKI_URL = "https://oldschool.runescape.wiki/images/"
 HISCORE_TTL = 120  # seconds; the page polls every few minutes anyway
+PRICES_URL = "https://prices.runescape.wiki/api/v1/osrs/"
+# endpoint -> (cache seconds, allowed query params)
+PRICE_ENDPOINTS = {
+    "mapping": (24 * 3600, ()),
+    "latest": (60, ("id",)),
+    "timeseries": (600, ("id", "timestep")),
+}
+_price_cache = {}  # full upstream URL -> (time, bytes)
 SAFE_NAME = re.compile(r"^[\w .'()&+-]{1,120}\.(gif|png|jpg|jpeg|webp)$", re.I)
 TYPES = {"gif": "image/gif", "png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "webp": "image/webp"}
 
@@ -59,6 +69,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self.hiscores(urllib.parse.parse_qs(url.query).get("player", [""])[0])
         if url.path.startswith("/wiki/"):
             return self.wiki(urllib.parse.unquote(url.path[len("/wiki/"):]))
+        if url.path.startswith("/api/prices/"):
+            return self.prices(url.path[len("/api/prices/"):], urllib.parse.parse_qs(url.query))
         if url.path.startswith("/cache/") or url.path.endswith(".py"):
             return self.send_error(404)
         return super().do_GET()
@@ -86,6 +98,28 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if hit:  # Jagex down: serve the last good copy
             return self.send_bytes(hit[1], "application/json")
         return self.send_error(502, "hiscores unreachable")
+
+    def prices(self, endpoint, qs):
+        if endpoint not in PRICE_ENDPOINTS:
+            return self.send_error(404)
+        ttl, allowed = PRICE_ENDPOINTS[endpoint]
+        params = {k: qs[k][0] for k in allowed if k in qs and re.fullmatch(r"[\w]{1,12}", qs[k][0])}
+        upstream = PRICES_URL + endpoint + ("?" + urllib.parse.urlencode(params) if params else "")
+        now = time.time()
+        with _lock:
+            hit = _price_cache.get(upstream)
+        if hit and now - hit[0] < ttl:
+            return self.send_bytes(hit[1], "application/json")
+        try:
+            body = fetch(upstream, timeout=30)
+            json.loads(body)
+            with _lock:
+                _price_cache[upstream] = (now, body)
+            return self.send_bytes(body, "application/json")
+        except Exception:
+            if hit:  # upstream down: serve the last good copy
+                return self.send_bytes(hit[1], "application/json")
+            return self.send_error(502, "prices unreachable")
 
     def wiki(self, name):
         name = name.replace(" ", "_")

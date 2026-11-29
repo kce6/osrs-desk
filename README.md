@@ -13,7 +13,8 @@ full-screen in Chromium.
 Chromium (kiosk)  ──►  server.py on localhost:8080
                          ├─ /                → index.html, app.js, style.css, config.js
                          ├─ /api/hiscores    → proxies the OSRS hiscores JSON (Jagex sends no CORS headers)
-                         └─ /wiki/<file>     → OSRS Wiki images, downloaded once and cached in ./cache
+                         ├─ /wiki/<file>     → OSRS Wiki images, downloaded once and cached in ./cache
+                         └─ /api/prices/...  → OSRS Wiki real-time GE prices (cached)
 Straight from the browser (both allow cross-origin requests, no API key):
   Open-Meteo        → weather
   Wise Old Man API  → gains, clan, competitions (~7 requests/hour; their limit is 20/min)
@@ -63,6 +64,7 @@ The screen is a CSS grid of **slots**, each holding one **widget**:
 | `fav` | Most-killed boss |
 | `event` | Clan event countdown (live / next / last) |
 | `resets` | Daily and weekly reset countdowns |
+| `ticker` | Scrolling Grand Exchange prices with 24h change |
 
 Four presets ship in `config.js` (`layouts`): **Classic**, **Mirrored**,
 **Cinema** (animations full-width, info strip on top) and **Dashboard**
@@ -81,8 +83,28 @@ widget go in any slot. A new widget is one entry in `WIDGETS` in `app.js`
 | Tap the animations | Next scene |
 | Swipe left / right | Next / previous layout |
 | Press and hold | Edit mode: tap two blocks to swap them; **Reset** or **Done** |
+| Tap the GE ticker | Watchlist: search items with the on-screen keyboard, tap to add, ✕ to remove |
+| Tap at night | Wake the screen for a couple of minutes |
 
-Keyboard: `←`/`→` layouts, `space` next scene, `e` edit mode, `Esc` exit.
+Keyboard: `←`/`→` layouts, `space` next scene, `e` edit mode, `g` watchlist, `Esc` exit.
+
+### GE ticker
+
+Prices come from the OSRS Wiki [real-time prices API](https://oldschool.runescape.wiki/w/RuneScape:Real-time_Prices)
+through `server.py` (`/api/prices/...`), which adds the descriptive User-Agent
+the wiki asks for and caches responses (item list 24 h, prices 1 min, history 10 min).
+The price shown is the middle of the current instant-buy and instant-sell
+prices; the change is against the hourly average from 24 hours earlier.
+The default watchlist is `ticker.items` in `config.js`; edits made on the
+screen are saved in localStorage and take over from it.
+
+### Night mode
+
+`night` in `config.js`: between `start` and `end` the screen shows a dim clock
+(`mode: "clock"`), dims everything (`"dim"`) or goes black (`"off"`). A tap
+wakes it for `wakeMinutes`. The backlight stays on; for a truly dark screen
+use the monitor's own brightness, or turn the HDMI output off with `wlr-randr`
+from a cron job.
 Choices are saved in the browser's localStorage on the Pi, per layout.
 Preview any layout with `index.html#layout=cinema` (add `&edit=1` for edit mode).
 
@@ -96,9 +118,8 @@ Preview any layout with `index.html#layout=cinema` (add `&edit=1` for edit mode)
   then read `templeosrs.com/api/collection-log/...`.
 * Quests / diaries / combat achievements: the WikiSync API exists, but the
   wiki asks third-party projects not to build on it.
-* More widgets: Grand Exchange price ticker (prices.runescape.wiki API),
-  OSRS news headlines, "on this day" milestones from Wise Old Man.
-* Night mode (dim or blank the screen on a schedule) and a nightly `git pull`.
+* More widgets: OSRS news headlines, "on this day" milestones from Wise Old Man.
+* A nightly `git pull` so pushed changes show up on their own.
 
 ## Change things
 

@@ -24,6 +24,31 @@ window.CONFIG = {
   womRefreshMinutes: 60,      // Wise Old Man (gains, clan, competitions)
   womUpdateHours: 6,          // ask Wise Old Man to re-check the hiscores this often
 
+  // ---------------- GE ticker ----------------
+  // Default watchlist (exact item names). Tap the ticker on the screen to search
+  // for items and add/remove them; that list is saved on the Pi and wins after.
+  ticker: {
+    items: [
+      "Twisted bow", "Scythe of Vitur (uncharged)", "Tumeken's shadow (uncharged)",
+      "Dragon claws", "Elysian spirit shield", "Old school bond", "Zulrah's scales", "Abyssal whip",
+    ],
+    refreshMinutes: 5,
+    secondsPerItem: 6,        // scroll speed
+  },
+
+  // ---------------- Night mode ----------------
+  // Between start and end (24h clock, can cross midnight) the screen goes dark.
+  // mode: "clock" = black with a dim clock, "dim" = whole screen dimmed, "off" = black.
+  // Tap the screen at night to wake it for wakeMinutes.
+  night: {
+    enabled: true,
+    start: "23:00",
+    end: "07:00",
+    mode: "clock",
+    dim: 0.35,                // brightness at night for "clock" and "dim" (0-1)
+    wakeMinutes: 2,
+  },
+
   // ---------------- Layouts ----------------
   // On the screen: swipe left/right to switch layouts; press and hold to edit
   // (tap two blocks to swap them). Edits are saved on the Pi per layout.
@@ -31,36 +56,37 @@ window.CONFIG = {
   // Each layout is a CSS grid on a 1280x800 screen (16px padding and gaps).
   // `areas` names the slots; `slots` puts a widget in each one.
   // Widgets: stage (animations + info pages), clock, weather, xp, fav,
-  //          event (clan event countdown), resets (daily/weekly reset).
+  //          event (clan event countdown), resets (daily/weekly reset),
+//          ticker (GE prices; best in a wide, short slot).
   layout: "classic",          // layout used until one is picked on the screen
   layouts: {
     classic: {
       name: "Classic",
       columns: "392px 1fr",
-      rows: "190px 108px 1fr 92px",
-      areas: ["a s", "b s", "c s", "d s"],
-      slots: { a: "clock", b: "weather", c: "xp", d: "fav", s: "stage" },
+      rows: "190px 108px 1fr 92px 56px",
+      areas: ["a s", "b s", "c s", "d s", "t t"],
+      slots: { a: "clock", b: "weather", c: "xp", d: "fav", s: "stage", t: "ticker" },
     },
     mirrored: {
       name: "Mirrored",
       columns: "1fr 392px",
-      rows: "190px 108px 1fr 92px",
-      areas: ["s a", "s b", "s c", "s d"],
-      slots: { a: "clock", b: "weather", c: "xp", d: "fav", s: "stage" },
+      rows: "190px 108px 1fr 92px 56px",
+      areas: ["s a", "s b", "s c", "s d", "t t"],
+      slots: { a: "clock", b: "weather", c: "xp", d: "fav", s: "stage", t: "ticker" },
     },
     cinema: {
       name: "Cinema",
       columns: "1fr 1fr 1fr 1fr",
-      rows: "150px 1fr",
-      areas: ["a b c d", "s s s s"],
-      slots: { a: "clock", b: "weather", c: "xp", d: "event", s: "stage" },
+      rows: "150px 1fr 56px",
+      areas: ["a b c d", "s s s s", "t t t t"],
+      slots: { a: "clock", b: "weather", c: "xp", d: "event", s: "stage", t: "ticker" },
     },
     dashboard: {
       name: "Dashboard",
       columns: "300px 1fr 300px",
-      rows: "1fr 1fr 1fr",
-      areas: ["a s d", "b s e", "c s f"],
-      slots: { a: "clock", b: "weather", c: "resets", d: "xp", e: "fav", f: "event", s: "stage" },
+      rows: "1fr 1fr 1fr 56px",
+      areas: ["a s d", "b s e", "c s f", "t t t"],
+      slots: { a: "clock", b: "weather", c: "resets", d: "xp", e: "fav", f: "event", s: "stage", t: "ticker" },
     },
   },
 };
