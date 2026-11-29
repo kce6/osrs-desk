@@ -64,21 +64,13 @@
   const params = new URLSearchParams(location.hash.slice(1));
   const FORCED = params.get("scene");
 
-  /* ---------------- clock ---------------- */
-  function tickClock() {
-    const d = new Date();
-    let h = d.getHours();
-    const m = String(d.getMinutes()).padStart(2, "0");
-    if (C.clock24) {
-      $("time").textContent = `${String(h).padStart(2, "0")}:${m}`;
-      $("ampm").textContent = "";
-    } else {
-      $("ampm").textContent = h < 12 ? "AM" : "PM";
-      h = h % 12 || 12;
-      $("time").textContent = `${h}:${m}`;
-    }
-    $("date").textContent = d.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" });
-  }
+  /* ---------------- shared state ---------------- */
+  // Everything the widgets and scenes draw from. Loaders fill it, then call updateWidgets().
+  const state = {
+    wx: null,         // { icon, text, temp, hi, lo } or { error: true }
+    xpToday: 0,
+    xpBump: false,    // total XP went up since the last poll
+  };
 
   /* ---------------- weather (Open-Meteo, no key) ---------------- */
   const WX = {
@@ -112,15 +104,16 @@
     try {
       const w = await (await fetch(url)).json();
       const [icon, text] = describe(w.current.weather_code, w.current.is_day);
-      $("wx-icon").innerHTML = WX[icon];
-      $("wx-temp").textContent = Math.round(w.current.temperature_2m);
-      $("wx-desc").textContent = text;
-      $("wx-hi").textContent = Math.round(w.daily.temperature_2m_max[0]);
-      $("wx-lo").textContent = Math.round(w.daily.temperature_2m_min[0]);
+      state.wx = {
+        icon, text,
+        temp: Math.round(w.current.temperature_2m),
+        hi: Math.round(w.daily.temperature_2m_max[0]),
+        lo: Math.round(w.daily.temperature_2m_min[0]),
+      };
     } catch (e) {
-      $("wx-desc").textContent = "Weather unavailable";
+      if (!state.wx) state.wx = { error: true };
     }
-    $("wx-city").textContent = C.city;
+    updateWidgets();
   }
 
   /* ---------------- hiscores ---------------- */
@@ -140,44 +133,27 @@
       const prev = hs && totalXp(hs);
       hs = data;
       lastOk = Date.now();
-      renderXp(prev);
+      const total = totalXp(hs);
+      state.xpBump = !!(prev && total > prev);
+
+      // XP gained today: remember the first total seen each day.
+      const today = new Date().toDateString();
+      let base = JSON.parse(localStorage.getItem("xpBase") || "null");
+      if (!base || base.day !== today) {
+        base = { day: today, xp: total };
+        localStorage.setItem("xpBase", JSON.stringify(base));
+      }
+      state.xpToday = total - base.xp;
     } catch (e) {
       // keep showing the last good numbers
     }
-    renderUpdated();
+    updateWidgets();
   }
 
   const skill = (name) => hs && hs.skills.find((s) => s.name === name);
   // Total without Sailing, so it reads as "23 skills, all 99".
   const totalXp = (d) => d.skills.filter((s) => s.name !== "Overall" && s.name !== "Sailing")
     .reduce((a, s) => a + Math.max(0, s.xp), 0);
-
-  function renderXp(prev) {
-    const total = totalXp(hs);
-    const el = $("total-xp");
-    el.textContent = fmt(total);
-    if (prev && total > prev) { el.classList.remove("bump"); void el.offsetWidth; el.classList.add("bump"); }
-
-    // XP gained today: remember the first total seen each day.
-    const today = new Date().toDateString();
-    let base = JSON.parse(localStorage.getItem("xpBase") || "null");
-    if (!base || base.day !== today) {
-      base = { day: today, xp: total };
-      localStorage.setItem("xpBase", JSON.stringify(base));
-    }
-    const gained = total - base.xp;
-    const t = $("xp-today");
-    t.textContent = `+${fmt(gained)} xp today`;
-    t.classList.toggle("zero", gained <= 0);
-
-    const overall = skill("Overall");
-    $("xp-rank").textContent = overall && overall.rank > 0 ? `Rank ${fmt(overall.rank)}` : "";
-
-    const fav = bossList()[0];
-    $("xp-fav").innerHTML = fav ? `${img(BOSS_ICON[fav.name] || `${fav.name} icon.png`)}
-      <div><span class="k">Most killed boss</span>${SHORT[fav.name] || fav.name}</div>
-      <span class="kc">${fmt(fav.kc)} kc</span>` : "";
-  }
 
   // Boss kill counts, raid variants merged, highest first.
   function bossList() {
@@ -192,14 +168,303 @@
     return Object.values(bosses).sort((a, b) => b.kc - a.kc);
   }
 
-  function renderUpdated() {
-    const el = $("xp-updated");
-    if (!lastOk) { el.textContent = "Waiting for hiscores…"; return; }
-    const mins = Math.floor((Date.now() - lastOk) / 60000);
-    const stale = mins > C.hiscoreRefreshMinutes * 3;
-    el.textContent = LOCAL_FILE ? "Preview data (28 Nov)" :
-      mins < 1 ? "Updated just now" : `Updated ${mins} min ago${stale ? " — hiscores unreachable" : ""}`;
-    el.classList.toggle("stale", stale);
+  /* ---------------- widgets ----------------
+     Each widget renders into whatever layout slot it is placed in. Slots are CSS
+     size containers, so the widget CSS (style.css, "widgets") scales with the slot.
+       title:  shown in edit mode
+       html(): the widget's markup
+       tick:   true = re-render every second (clocks, countdowns)
+  */
+  const countdown = (ms) => {
+    const m = Math.max(0, Math.floor(ms / 60000));
+    const d = Math.floor(m / 1440), h = Math.floor((m % 1440) / 60), mm = m % 60;
+    return d ? `${d}d ${h}h` : h ? `${h}h ${mm}m` : `${mm}m`;
+  };
+
+  const WIDGETS = {
+    clock: {
+      title: "Clock", tick: true,
+      html() {
+        const d = new Date();
+        let h = d.getHours();
+        const m = String(d.getMinutes()).padStart(2, "0");
+        const time = C.clock24 ? `${String(h).padStart(2, "0")}:${m}` : `${h % 12 || 12}:${m}`;
+        const ampm = C.clock24 ? "" : (h < 12 ? "AM" : "PM");
+        const date = d.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" });
+        return `<div class="w-clock"><div class="time">${time}<span class="ampm">${ampm}</span></div><div class="date">${date}</div></div>`;
+      },
+    },
+
+    weather: {
+      title: "Weather",
+      html() {
+        const w = state.wx;
+        if (!w || w.error) return `<div class="w-weather"><div class="wx-main"><div class="wx-desc">${w ? "Weather unavailable" : "Loading weather…"}</div></div></div>`;
+        return `
+          <div class="w-weather">
+            <div class="wx-icon">${WX[w.icon]}</div>
+            <div class="wx-main">
+              <div class="wx-temp">${w.temp}<span class="deg">°</span></div>
+              <div class="wx-desc">${w.text}</div>
+            </div>
+            <div class="wx-side">
+              <div><span class="dim">H</span> ${w.hi}°</div>
+              <div><span class="dim">L</span> ${w.lo}°</div>
+              <div class="wx-city">${C.city}</div>
+            </div>
+          </div>`;
+      },
+    },
+
+    xp: {
+      title: "Total XP",
+      html() {
+        if (!hs) return `<div class="w-xp"><div class="label">Waiting for hiscores…</div></div>`;
+        const overall = skill("Overall");
+        const mins = Math.floor((Date.now() - lastOk) / 60000);
+        const stale = mins > C.hiscoreRefreshMinutes * 3;
+        const updated = LOCAL_FILE ? "Preview data (28 Nov)" :
+          mins < 1 ? "Updated just now" : `Updated ${mins} min ago${stale ? " — hiscores unreachable" : ""}`;
+        return `
+          <div class="w-xp">
+            <div class="xp-head">
+              ${img("Max cape.png", "xp-icon")}
+              <div><div class="player">${C.player}</div><div class="label">Total experience</div></div>
+            </div>
+            <div class="total-xp${state.xpBump ? " bump" : ""}">${fmt(totalXp(hs))}</div>
+            <div class="xp-foot">
+              <span class="xp-today${state.xpToday > 0 ? "" : " zero"}">+${fmt(state.xpToday)} xp today</span>
+              <span class="dim">${overall && overall.rank > 0 ? "Rank " + fmt(overall.rank) : ""}</span>
+            </div>
+            <div class="updated${stale ? " stale" : ""}">${updated}</div>
+          </div>`;
+      },
+    },
+
+    fav: {
+      title: "Most killed boss",
+      html() {
+        const fav = hs && bossList()[0];
+        if (!fav) return "";
+        return `
+          <div class="w-fav">
+            ${img(bossIcon(fav.name))}
+            <div class="nm"><span class="k">Most killed boss</span>${SHORT[fav.name] || fav.name}</div>
+            <span class="kc">${fmt(fav.kc)} kc</span>
+          </div>`;
+      },
+    },
+
+    event: {
+      title: "Clan event", tick: true,
+      html() {
+        const c = wom && wom.comp;
+        if (!c) return `<div class="w-event"><div class="k">Clan event</div><div class="nm dim">No events found</div></div>`;
+        const now = Date.now(), s = Date.parse(c.startsAt), e = Date.parse(c.endsAt);
+        const [label, when] = now < s ? ["Next clan event", `starts in ${countdown(s - now)}`]
+          : now < e ? ["Clan event live", `ends in ${countdown(e - now)}`]
+          : ["Last clan event", `finished ${shortDate(c.endsAt)}`];
+        return `
+          <div class="w-event${now >= s && now < e ? " live" : ""}">
+            <div class="k">${label}</div>
+            <div class="nm">${stripEmoji(c.title)}</div>
+            <div class="when">${when}</div>
+          </div>`;
+      },
+    },
+
+    resets: {
+      title: "Resets", tick: true,
+      html() {
+        // OSRS daily reset is 00:00 UTC; weekly reset is Wednesday 00:00 UTC.
+        const now = new Date();
+        const day = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1);
+        const toWed = (3 - now.getUTCDay() + 7) % 7 || 7;
+        const week = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + toWed);
+        return `
+          <div class="w-resets">
+            <div class="r"><span class="k">Daily reset</span><span class="v">${countdown(day - now)}</span></div>
+            <div class="r"><span class="k">Weekly reset</span><span class="v">${countdown(week - now)}</span></div>
+          </div>`;
+      },
+    },
+
+    stage: { title: "Animations" },   // the rotating scenes; see buildStage()
+  };
+
+  // Re-render widgets. tickOnly = just the clock/countdown ones (called every second).
+  function updateWidgets(tickOnly) {
+    document.querySelectorAll(".slot[data-widget]").forEach((slot) => {
+      const w = WIDGETS[slot.dataset.widget];
+      if (!w || !w.html || (tickOnly && !w.tick)) return;
+      const html = w.html();
+      if (slot._html !== html) { slot.querySelector(".slot-body").innerHTML = html; slot._html = html; }
+    });
+    state.xpBump = false;
+  }
+
+  /* ---------------- layouts ----------------
+     Presets live in config.js (C.layouts). Each one is a CSS grid: `areas` names
+     the slots, `slots` says which widget goes in each. Touch edits (swaps) are
+     saved per preset in localStorage, so they survive reboots.
+  */
+  const LAYOUT_KEY = "osrsDeskLayout";
+  const saved = JSON.parse(localStorage.getItem(LAYOUT_KEY) || "null") || {};
+  const layoutNames = Object.keys(C.layouts);
+  let current = (params.get("layout") && C.layouts[params.get("layout")]) ? params.get("layout")
+    : C.layouts[saved.preset] ? saved.preset : (C.layouts[C.layout] ? C.layout : layoutNames[0]);
+
+  const slotsFor = (name) => ({ ...C.layouts[name].slots, ...((saved.slots || {})[name] || {}) });
+  function saveLayout() {
+    if (params.get("layout")) return;   // preview links don't overwrite the saved choice
+    localStorage.setItem(LAYOUT_KEY, JSON.stringify(saved));
+  }
+
+  let stageEl = null;
+  function buildStage() {
+    stageEl = document.createElement("div");
+    stageEl.className = "stage-fit";
+    stageEl.innerHTML = `<div class="stage-inner"><div id="scene" class="scene"></div><div class="timer"><div id="timer-bar" class="timer-bar"></div></div></div>`;
+  }
+
+  // Scenes are designed at 830x754. Scale them to fit the stage's slot, and let
+  // the extra room on the other axis become extra width/height.
+  const DESIGN_W = 830, DESIGN_H = 754;
+  function fitStage() {
+    const slot = stageEl.parentElement;
+    if (!slot) return;
+    const w = slot.clientWidth, h = slot.clientHeight;
+    const s = Math.min(w / DESIGN_W, h / DESIGN_H);
+    const inner = stageEl.firstElementChild;
+    inner.style.width = `${w / s}px`;
+    inner.style.height = `${h / s}px`;
+    inner.style.transform = `scale(${s})`;
+  }
+
+  function renderLayout() {
+    const L = C.layouts[current];
+    const app = $("app");
+    app.style.gridTemplateColumns = L.columns;
+    app.style.gridTemplateRows = L.rows;
+    app.style.gridTemplateAreas = L.areas.map((r) => `"${r}"`).join(" ");
+    app.innerHTML = "";
+    const slots = slotsFor(current);
+    for (const [slotName, widget] of Object.entries(slots)) {
+      const slot = document.createElement("section");
+      slot.className = `panel slot slot-${widget}`;
+      slot.dataset.slot = slotName;
+      slot.dataset.widget = widget;
+      slot.style.gridArea = slotName;
+      slot.innerHTML = `<div class="slot-body"></div><div class="slot-tag">${(WIDGETS[widget] || {}).title || widget}</div>`;
+      if (widget === "stage") slot.querySelector(".slot-body").appendChild(stageEl);
+      app.appendChild(slot);
+    }
+    updateWidgets();
+    fitStage();
+  }
+
+  function setLayout(name) {
+    current = name;
+    saved.preset = name;
+    saveLayout();
+    renderLayout();
+    toast(`Layout: ${C.layouts[name].name || name} (${layoutNames.indexOf(name) + 1}/${layoutNames.length})`);
+  }
+  const cycleLayout = (dir) =>
+    setLayout(layoutNames[(layoutNames.indexOf(current) + dir + layoutNames.length) % layoutNames.length]);
+
+  let toastTimer = null;
+  function toast(msg) {
+    const t = $("toast");
+    t.textContent = msg;
+    t.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => t.classList.remove("show"), 2200);
+  }
+
+  /* ---------------- touch: tap, swipe, long-press edit ----------------
+       tap the animations        -> next scene
+       swipe left / right        -> next / previous layout
+       press and hold (0.8 s)    -> edit mode: tap two blocks to swap them
+     Keyboard (handy over VNC or with a keyboard plugged in):
+       ← / →  layouts    space  next scene    e  edit mode
+  */
+  let editing = false, picked = null, editTimer = null;
+
+  function setEditing(on) {
+    editing = on;
+    picked = null;
+    document.body.classList.toggle("editing", on);
+    document.querySelectorAll(".slot.picked").forEach((s) => s.classList.remove("picked"));
+    clearTimeout(editTimer);
+    if (on) editTimer = setTimeout(() => setEditing(false), 60000);   // don't get stuck in edit mode
+  }
+
+  function editTap(target) {
+    const btn = target.closest("[data-act]");
+    if (btn) {
+      if (btn.dataset.act === "done") setEditing(false);
+      if (btn.dataset.act === "reset") {
+        if (saved.slots) delete saved.slots[current];
+        saveLayout(); renderLayout(); setEditing(true);
+        toast("Layout reset");
+      }
+      return;
+    }
+    const slot = target.closest(".slot");
+    if (!slot) return;
+    clearTimeout(editTimer);
+    editTimer = setTimeout(() => setEditing(false), 60000);
+    if (!picked) { picked = slot; slot.classList.add("picked"); return; }
+    if (picked !== slot) {
+      const slots = slotsFor(current);
+      const a = picked.dataset.slot, b = slot.dataset.slot;
+      [slots[a], slots[b]] = [slots[b], slots[a]];
+      saved.slots = saved.slots || {};
+      saved.slots[current] = slots;
+      saveLayout();
+      renderLayout();
+    } else {
+      slot.classList.remove("picked");
+    }
+    picked = null;
+  }
+
+  function nextNow() {
+    if (FORCED) return;
+    clearTimeout(timer);
+    show(nextScene());
+  }
+
+  function setupInput() {
+    let down = null, pressTimer = null, longPressed = false;
+    document.addEventListener("pointerdown", (ev) => {
+      down = { x: ev.clientX, y: ev.clientY, target: ev.target };
+      longPressed = false;
+      clearTimeout(pressTimer);
+      pressTimer = setTimeout(() => { longPressed = true; setEditing(!editing); }, 800);
+    });
+    document.addEventListener("pointermove", (ev) => {
+      if (down && Math.hypot(ev.clientX - down.x, ev.clientY - down.y) > 15) clearTimeout(pressTimer);
+    });
+    document.addEventListener("pointerup", (ev) => {
+      clearTimeout(pressTimer);
+      if (!down || longPressed) { down = null; return; }
+      const dx = ev.clientX - down.x, dy = ev.clientY - down.y;
+      const target = down.target;
+      down = null;
+      if (Math.abs(dx) > 120 && Math.abs(dy) < 120) { if (!editing) cycleLayout(dx < 0 ? 1 : -1); return; }
+      if (Math.hypot(dx, dy) > 15) return;
+      if (editing) return editTap(target);
+      if (target.closest('.slot[data-widget="stage"]')) nextNow();
+    });
+    document.addEventListener("keydown", (ev) => {
+      if (ev.key === "ArrowRight") cycleLayout(1);
+      else if (ev.key === "ArrowLeft") cycleLayout(-1);
+      else if (ev.key === " ") nextNow();
+      else if (ev.key === "e") setEditing(!editing);
+      else if (ev.key === "Escape") setEditing(false);
+    });
   }
 
   /* ---------------- scenes ---------------- */
@@ -379,6 +644,7 @@
       if (pick) next.comp = await womGet(`/competitions/${pick.id}`);
 
       wom = next;
+      updateWidgets();
     } catch (e) {
       // keep the previous data; pages that need it are skipped if we never got any
       console.warn("Wise Old Man load failed:", e);
@@ -593,10 +859,12 @@
 
   /* ---------------- start ---------------- */
   async function start() {
-    $("player").textContent = C.player;
-    $("xp-icon").src = wiki("Max cape.png");
-    tickClock();
-    setInterval(tickClock, 1000);
+    buildStage();
+    renderLayout();
+    window.addEventListener("resize", fitStage);
+    setupInput();
+    if (params.get("edit")) setEditing(true);
+    setInterval(() => updateWidgets(true), 1000);
     loadWeather();
     setInterval(loadWeather, C.weatherRefreshMinutes * 60000);
 
@@ -605,7 +873,7 @@
     await Promise.all([loadHiscores(), loadWom()]);
     setInterval(loadHiscores, C.hiscoreRefreshMinutes * 60000);
     setInterval(loadWom, C.womRefreshMinutes * 60000);
-    setInterval(renderUpdated, 30000);
+    setInterval(updateWidgets, 30000);   // "Updated N min ago"
 
     // Wait until the first hiscore load succeeds before starting the slideshow.
     while (!hs) {

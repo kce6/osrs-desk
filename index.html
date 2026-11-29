@@ -2,54 +2,20 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=1280, height=800">
+  <meta name="viewport" content="width=1280, height=800, user-scalable=no">
   <title>OSRS Desk</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <div id="app">
-    <aside class="side">
-      <section class="panel clock">
-        <div class="time"><span id="time">--:--</span><span id="ampm" class="ampm"></span></div>
-        <div id="date" class="date"></div>
-      </section>
+  <!-- Filled from the layout presets in config.js (see app.js "layouts"). -->
+  <div id="app"></div>
 
-      <section class="panel weather">
-        <div id="wx-icon" class="wx-icon"></div>
-        <div class="wx-main">
-          <div class="wx-temp"><span id="wx-temp">--</span><span class="deg">°</span></div>
-          <div id="wx-desc" class="wx-desc">Loading weather…</div>
-        </div>
-        <div class="wx-side">
-          <div><span class="dim">H</span> <span id="wx-hi">--</span>°</div>
-          <div><span class="dim">L</span> <span id="wx-lo">--</span>°</div>
-          <div id="wx-city" class="wx-city"></div>
-        </div>
-      </section>
-
-      <section class="panel xp">
-        <div class="xp-head">
-          <img class="xp-icon" id="xp-icon" alt="">
-          <div>
-            <div id="player" class="player"></div>
-            <div class="label">Total experience</div>
-          </div>
-        </div>
-        <div id="total-xp" class="total-xp">—</div>
-        <div class="xp-foot">
-          <span id="xp-today" class="xp-today">+0 xp today</span>
-          <span id="xp-rank" class="dim"></span>
-        </div>
-        <div id="xp-fav" class="xp-fav"></div>
-        <div id="xp-updated" class="updated"></div>
-      </section>
-    </aside>
-
-    <main class="panel stage">
-      <div id="scene" class="scene"></div>
-      <div class="timer"><div id="timer-bar" class="timer-bar"></div></div>
-    </main>
+  <div id="editbar">
+    <span>Editing layout — tap two blocks to swap them</span>
+    <button data-act="reset">Reset</button>
+    <button data-act="done">Done</button>
   </div>
+  <div id="toast"></div>
 
   <script src="config.js"></script>
   <script src="sample-data.js"></script>

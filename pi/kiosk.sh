@@ -18,4 +18,6 @@ exec "$BROWSER" \
   --disable-session-crashed-bubble \
   --check-for-update-interval=31536000 \
   --password-store=basic \
+  --overscroll-history-navigation=0 \
+  --disable-pinch \
   http://localhost:8080/

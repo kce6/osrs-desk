@@ -35,9 +35,11 @@ body {
     repeating-linear-gradient(45deg, #17130f 0 6px, #14110d 6px 12px);
 }
 
+body { touch-action: none; overscroll-behavior: none; }
+
+/* The grid columns/rows/areas come from the layout preset (config.js). */
 #app {
   display: grid;
-  grid-template-columns: 392px 1fr;
   gap: 16px;
   padding: 16px;
   height: 100%;
@@ -64,64 +66,97 @@ body {
   text-shadow: var(--shadow);
 }
 
-/* ---------- left column ---------- */
-.side { display: flex; flex-direction: column; gap: 16px; min-height: 0; }
+/* ---------- slots ----------
+   Every slot is a size container, so widgets size themselves with cqw/cqh
+   (percent of the slot's width/height) and @container rules. That's what
+   lets any widget go in any slot. */
+.slot { container-type: size; overflow: hidden; min-width: 0; min-height: 0; }
+.slot-body { height: 100%; display: flex; flex-direction: column; justify-content: center; }
+.slot-tag { display: none; }
 
-.clock { text-align: center; padding-top: 14px; padding-bottom: 16px; }
+/* ---------- widgets ---------- */
+.w-clock { text-align: center; }
 .time {
   color: var(--yellow);
-  font-size: 104px;
+  font-size: min(104px, 27cqw, 60cqh);
   line-height: 1;
-  letter-spacing: -2px;
+  letter-spacing: -.02em;
   font-variant-numeric: tabular-nums;
   text-shadow: 4px 4px 0 #000;
+  white-space: nowrap;
 }
-.ampm { font-size: 30px; margin-left: 8px; color: var(--orange); letter-spacing: 0; }
-.date { margin-top: 10px; color: var(--orange); font-size: 24px; text-shadow: var(--shadow); }
+.ampm { font-size: .29em; margin-left: .25em; color: var(--orange); letter-spacing: 0; }
+.date { margin-top: min(10px, 4cqh); color: var(--orange); font-size: min(24px, 6.5cqw, 14cqh); text-shadow: var(--shadow); white-space: nowrap; }
 
-.weather { display: flex; align-items: center; gap: 16px; padding-top: 14px; padding-bottom: 14px; }
-.wx-icon { width: 76px; height: 76px; flex: none; }
+.w-weather { display: flex; align-items: center; gap: min(16px, 4cqw); }
+.wx-icon { width: min(76px, 22cqw, 100cqh); aspect-ratio: 1; flex: none; }
 .wx-icon svg { width: 100%; height: 100%; filter: drop-shadow(2px 2px 0 #000); }
 .wx-main { flex: 1; min-width: 0; }
-.wx-temp { font-size: 54px; line-height: 1; color: var(--white); text-shadow: 3px 3px 0 #000; }
+.wx-temp { font-size: min(54px, 15cqw, 75cqh); line-height: 1; color: var(--white); text-shadow: 3px 3px 0 #000; }
 .wx-temp .deg { color: var(--orange); }
-.wx-desc { font-size: 17px; color: var(--dim); margin-top: 4px; text-shadow: var(--shadow);
+.wx-desc { font-size: min(17px, 5.5cqw); color: var(--dim); margin-top: 4px; text-shadow: var(--shadow);
            white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.wx-side { text-align: right; font-size: 20px; line-height: 1.35; text-shadow: var(--shadow); }
+.wx-side { text-align: right; font-size: min(20px, 6cqw, 28cqh); line-height: 1.35; text-shadow: var(--shadow); }
 .wx-city { font-size: 13px; color: var(--dim); max-width: 110px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@container (max-width: 230px) { .wx-side { display: none; } }
+@container (min-height: 170px) and (max-width: 300px) {
+  .w-weather { flex-wrap: wrap; justify-content: center; text-align: center; }
+  .wx-main { flex: none; }
+  .wx-side { width: 100%; text-align: center; display: flex; gap: 14px; justify-content: center; }
+}
 
-.xp { flex: 1; display: flex; flex-direction: column; justify-content: center; }
+.w-xp { display: flex; flex-direction: column; justify-content: center; }
 .xp-head { display: flex; align-items: center; gap: 14px; }
 .xp-icon { width: 30px; height: 58px; object-fit: contain; image-rendering: pixelated; filter: drop-shadow(2px 2px 0 #000); }
-.player { color: var(--white); font-size: 28px; text-shadow: var(--shadow); }
+.player { color: var(--white); font-size: min(28px, 8cqw); text-shadow: var(--shadow); white-space: nowrap; }
 .total-xp {
-  margin: 14px 0 10px;
+  margin: min(14px, 4cqh) 0 min(10px, 3cqh);
   color: var(--yellow);
-  font-size: 50px;
-  letter-spacing: -1px;
+  font-size: min(50px, 13.5cqw, 27cqh);
+  letter-spacing: -.02em;
   font-variant-numeric: tabular-nums;
   text-shadow: 3px 3px 0 #000;
+  white-space: nowrap;
 }
 .total-xp.bump { animation: bump .9s ease-out; }
 @keyframes bump { 0% { color: var(--green); transform: scale(1.04); } 100% { color: var(--yellow); transform: none; } }
-.xp-foot { display: flex; justify-content: space-between; font-size: 18px; text-shadow: var(--shadow); }
+.xp-foot { display: flex; justify-content: space-between; gap: 10px; font-size: min(18px, 5.2cqw); text-shadow: var(--shadow); white-space: nowrap; }
 .xp-today { color: var(--green); }
 .xp-today.zero { color: var(--dim); }
-.xp-fav {
-  display: flex; align-items: center; gap: 12px;
-  margin-top: 22px; padding: 12px 14px;
-  background: rgba(0,0,0,.22); border: 1px solid #000; border-radius: 4px;
-  font-size: 18px; text-shadow: var(--shadow);
-}
-.xp-fav:empty { display: none; }
-.xp-fav img { width: 32px; height: 32px; object-fit: contain; image-rendering: pixelated; filter: drop-shadow(1px 1px 0 #000); }
-.xp-fav .k { display: block; font-size: 12px; color: var(--dim); text-transform: uppercase; letter-spacing: .06em; }
-.xp-fav .kc { margin-left: auto; color: var(--yellow); font-size: 24px; }
 .updated { margin-top: 10px; font-size: 13px; color: #8a7d68; }
 .updated.stale { color: var(--red); }
+@container (max-height: 170px) {
+  .xp-icon, .xp-head .label, .updated { display: none; }
+}
 
-/* ---------- stage ---------- */
-.stage { padding: 0; overflow: hidden; display: flex; flex-direction: column; }
+.w-fav { display: flex; align-items: center; gap: 12px; width: 100%; font-size: min(18px, 5.5cqw); text-shadow: var(--shadow); }
+.w-fav img { width: 32px; height: 32px; object-fit: contain; image-rendering: pixelated; filter: drop-shadow(1px 1px 0 #000); }
+.w-fav .k, .w-event .k, .w-resets .k {
+  display: block; font-size: 12px; color: var(--orange); text-transform: uppercase; letter-spacing: .07em; text-shadow: 1px 1px 0 #000;
+}
+.w-fav .kc { margin-left: auto; color: var(--yellow); font-size: min(24px, 7cqw); white-space: nowrap; }
+@container (min-height: 150px) {
+  .w-fav { flex-direction: column; text-align: center; gap: 8px; }
+  .w-fav img { width: 56px; height: 56px; }
+  .w-fav .kc { margin: 0; font-size: min(34px, 11cqw); }
+}
+
+.w-event { text-align: center; }
+.w-event .nm { font-size: min(22px, 7.5cqw, 20cqh); color: var(--yellow); text-shadow: var(--shadow); margin: 6px 0;
+               display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.w-event .when { font-size: min(18px, 6cqw); color: var(--white); text-shadow: var(--shadow); }
+.w-event.live .when { color: var(--green); }
+
+.w-resets { display: flex; flex-direction: column; gap: min(14px, 5cqh); }
+.w-resets .r { text-align: center; }
+.w-resets .v { display: block; font-size: min(32px, 11cqw, 16cqh); color: var(--yellow); text-shadow: var(--shadow); margin-top: 2px; }
+
+/* ---------- stage (animations + info pages) ----------
+   Scenes are laid out at 830x754 or larger, then scaled to fit the slot (app.js fitStage). */
+.slot.slot-stage { padding: 0; }
+.slot.slot-stage .slot-body { position: relative; display: block; }
+.stage-fit { position: absolute; inset: 0; overflow: hidden; }
+.stage-inner { transform-origin: 0 0; display: flex; flex-direction: column; }
 .scene { flex: 1; position: relative; min-height: 0; }
 .scene > .view { position: absolute; inset: 0; overflow: hidden; animation: fadein .7s ease-out; }
 .scene > .view.out { animation: fadeout .5s ease-in forwards; }
@@ -131,8 +166,39 @@ body {
 .timer { height: 6px; margin: 0 6px 6px; background: #1d1813; border-radius: 3px; overflow: hidden; }
 .timer-bar { height: 100%; width: 0; background: linear-gradient(90deg, #b8650a, var(--orange)); }
 
+/* ---------- edit mode, toast ---------- */
+body.editing .slot { outline: 3px dashed var(--orange); outline-offset: -10px; }
+body.editing .slot.picked { outline: 4px solid var(--green); background: linear-gradient(180deg, #4f5a37, #39402a); }
+body.editing .slot-tag {
+  display: block; position: absolute; top: 14px; left: 14px; z-index: 5;
+  padding: 4px 10px; border-radius: 4px; background: #000c; color: var(--yellow);
+  font-size: 15px; letter-spacing: .04em; text-shadow: none;
+}
+#editbar {
+  position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 20;
+  display: none; align-items: center; gap: 14px;
+  padding: 10px 12px 10px 20px; border-radius: 8px;
+  background: #000e; border: 2px solid var(--orange); box-shadow: 0 8px 30px #000;
+  font-size: 18px; color: var(--white);
+}
+body.editing #editbar { display: flex; }
+#editbar button {
+  font: inherit; font-size: 18px; padding: 10px 22px; border-radius: 6px; cursor: pointer;
+  background: linear-gradient(180deg, var(--panel-hi), var(--panel-lo)); color: var(--yellow);
+  border: 2px solid #000; box-shadow: inset 0 0 0 1px var(--edge-light);
+}
+#toast {
+  position: fixed; left: 50%; top: 30px; transform: translate(-50%, -20px); z-index: 30;
+  padding: 12px 26px; border-radius: 8px; background: #000e; border: 2px solid var(--orange);
+  color: var(--yellow); font-size: 22px; opacity: 0; pointer-events: none;
+  transition: opacity .25s, transform .25s;
+}
+#toast.show { opacity: 1; transform: translate(-50%, 0); }
+
 /* skill / cape scene */
-.skill-view { display: grid; grid-template-columns: 450px 1fr; align-items: center; padding: 0 36px 0 18px; }
+.skill-view { display: grid; grid-template-columns: 450px minmax(0, 560px); justify-content: center; align-items: center; padding: 0 36px 0 18px; }
+/* When the stage is wider than the 830px design (e.g. Cinema), keep info pages centred. */
+.info-view, .stats-view { max-width: 1040px; margin: 0 auto; }
 /* The wiki GIFs have a solid #101010 background, so they sit in a viewport of that exact colour. */
 .plinth {
   position: relative;

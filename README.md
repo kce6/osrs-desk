@@ -24,8 +24,8 @@ standard-library server.
 
 | File | What it does |
 |---|---|
-| `config.js` | Player name, clan, weather location, units, clock format, timings |
-| `app.js` | Clock, weather, hiscores + Wise Old Man polling, scenes and rotation |
+| `config.js` | Player name, clan, weather location, units, clock format, timings, layout presets |
+| `app.js` | Data polling, widgets, layouts + touch input, scenes and rotation |
 | `style.css` | The OSRS-style interface |
 | `server.py` | Static files + hiscores proxy + wiki image cache |
 | `sample-data.js` | A hiscores snapshot used only when `index.html` is opened directly as a file |
@@ -50,6 +50,42 @@ standard-library server.
   only updates a player when someone asks.
 * Sailing is deliberately left out.
 
+### Layouts and widgets
+
+The screen is a CSS grid of **slots**, each holding one **widget**:
+
+| Widget | Shows |
+|---|---|
+| `stage` | The animations and info pages (scaled to fit any slot) |
+| `clock` | Time and date |
+| `weather` | Current weather, high/low |
+| `xp` | Total XP, XP today, overall rank |
+| `fav` | Most-killed boss |
+| `event` | Clan event countdown (live / next / last) |
+| `resets` | Daily and weekly reset countdowns |
+
+Four presets ship in `config.js` (`layouts`): **Classic**, **Mirrored**,
+**Cinema** (animations full-width, info strip on top) and **Dashboard**
+(animations in the middle, tiles on both sides). Add your own by copying one:
+`areas` is a `grid-template-areas`, `slots` maps each area letter to a widget.
+
+Every slot is a CSS size container, so widgets size themselves from the slot
+(`cqw`/`cqh` units and `@container` rules in `style.css`). That is what lets any
+widget go in any slot. A new widget is one entry in `WIDGETS` in `app.js`
+(`title`, `html()`, and `tick: true` if it should re-render every second).
+
+**On the touchscreen:**
+
+| Gesture | Does |
+|---|---|
+| Tap the animations | Next scene |
+| Swipe left / right | Next / previous layout |
+| Press and hold | Edit mode: tap two blocks to swap them; **Reset** or **Done** |
+
+Keyboard: `←`/`→` layouts, `space` next scene, `e` edit mode, `Esc` exit.
+Choices are saved in the browser's localStorage on the Pi, per layout.
+Preview any layout with `index.html#layout=cinema` (add `&edit=1` for edit mode).
+
 ### Ideas not built yet
 
 * **Live loot / level-up feed:** the [Dink](https://github.com/pajlads/DinkPlugin)
@@ -60,6 +96,9 @@ standard-library server.
   then read `templeosrs.com/api/collection-log/...`.
 * Quests / diaries / combat achievements: the WikiSync API exists, but the
   wiki asks third-party projects not to build on it.
+* More widgets: Grand Exchange price ticker (prices.runescape.wiki API),
+  OSRS news headlines, "on this day" milestones from Wise Old Man.
+* Night mode (dim or blank the screen on a schedule) and a nightly `git pull`.
 
 ## Change things
 
