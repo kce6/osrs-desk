@@ -19,7 +19,7 @@ window.CONFIG = {
   sceneSeconds: 12,           // how long each animation stays on screen
   statsEvery: 6,              // show an info page after this many animations
   statsSeconds: 20,           // how long each info page stays on screen
-  infoPages: ["stats", "gains", "pets", "clan"],  // info pages, shown in turn
+  infoPages: ["stats", "gains", "pets", "clan", "sports"],  // info pages, shown in turn
 
   hiscoreRefreshMinutes: 10,
   weatherRefreshMinutes: 15,
@@ -36,6 +36,19 @@ window.CONFIG = {
     ],
     refreshMinutes: 5,
     secondsPerItem: 6,        // scroll speed
+  },
+
+  // ---------------- Sports ----------------
+  // Favourite teams: live scores, last result and upcoming games (from ESPN).
+  // Easiest to change on the screen (⚙ Settings → Sports). Here, `league` is one of
+  // nfl, nba, mlb, nhl, mls, wnba, epl, ncaaf, ncaab and `id` is ESPN's team id.
+  sports: {
+    teams: [
+      { league: "nfl", id: "6" },    // Dallas Cowboys
+      { league: "nba", id: "6" },    // Dallas Mavericks
+      { league: "nhl", id: "9" },    // Dallas Stars
+      { league: "mlb", id: "13" },   // Texas Rangers
+    ],
   },
 
   // ---------------- Night mode ----------------
@@ -59,7 +72,8 @@ window.CONFIG = {
   // `areas` names the slots; `slots` puts a widget in each one.
   // Widgets: stage (animations + info pages), clock, weather, xp, fav,
   //          event (clan event countdown), resets (daily/weekly reset),
-//          ticker (GE prices; best in a wide, short slot).
+//          ticker (GE prices; best in a wide, short slot), sports (team scores).
+  // On the screen: press and hold, tap a block, then "Change block" to pick its widget.
   layout: "classic",          // layout used until one is picked on the screen
   layouts: {
     classic: {
@@ -88,7 +102,7 @@ window.CONFIG = {
       columns: "300px 1fr 300px",
       rows: "1fr 1fr 1fr 56px",
       areas: ["a s d", "b s e", "c s f", "t t t"],
-      slots: { a: "clock", b: "weather", c: "resets", d: "xp", e: "fav", f: "event", s: "stage", t: "ticker" },
+      slots: { a: "clock", b: "weather", c: "sports", d: "xp", e: "fav", f: "event", s: "stage", t: "ticker" },
     },
   },
 };

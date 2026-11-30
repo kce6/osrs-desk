@@ -14,7 +14,8 @@ Chromium (kiosk)  ──►  server.py on localhost:8080
                          ├─ /                → index.html, app.js, style.css, config.js
                          ├─ /api/hiscores    → proxies the OSRS hiscores JSON (Jagex sends no CORS headers)
                          ├─ /wiki/<file>     → OSRS Wiki images, downloaded once and cached in ./cache
-                         └─ /api/prices/...  → OSRS Wiki real-time GE prices (cached)
+                         ├─ /api/prices/...  → OSRS Wiki real-time GE prices (cached)
+                         └─ /api/sports/...  → ESPN scores and schedules (cached)
 Straight from the browser (both allow cross-origin requests, no API key):
   Open-Meteo        → weather, and place search in the settings menu
   Wise Old Man API  → gains, clan, competitions (~7 requests/hour; their limit is 20/min)
@@ -46,6 +47,8 @@ standard-library server.
     hiscores don't say which pets you own.
   * **Clan:** your Wise Old Man group, your rank in it, the current or latest
     competition, and the clan boss-hours leaderboard.
+  * **Sports:** each favourite team's record and standing, live score, last
+    result and next two games with TV channel.
 * Pages that need Wise Old Man are skipped if it can't be reached.
 * The page asks Wise Old Man to re-check the hiscores every 6 hours, since it
   only updates a player when someone asks.
@@ -65,6 +68,7 @@ The screen is a CSS grid of **slots**, each holding one **widget**:
 | `event` | Clan event countdown (live / next / last) |
 | `resets` | Daily and weekly reset countdowns |
 | `ticker` | Scrolling Grand Exchange prices with 24h change |
+| `sports` | Favourite teams: live scores first, then today's results and upcoming games |
 
 Four presets ship in `config.js` (`layouts`): **Classic**, **Mirrored**,
 **Cinema** (animations full-width, info strip on top) and **Dashboard**
@@ -82,7 +86,7 @@ widget go in any slot. A new widget is one entry in `WIDGETS` in `app.js`
 |---|---|
 | Tap the animations | Next scene |
 | Swipe left / right | Next / previous layout |
-| Press and hold | Edit mode: tap two blocks to swap them; **⚙ Settings**, **Reset** or **Done** |
+| Press and hold | Edit mode: tap two blocks to swap them, or one block and **Change block** to pick what it shows; **⚙ Settings**, **Reset** or **Done** |
 | Tap the GE ticker | Watchlist: search items with the on-screen keyboard, tap to add, ✕ to remove |
 | Tap at night | Wake the screen for a couple of minutes |
 
@@ -99,6 +103,9 @@ Press and hold anywhere, then tap **⚙ Settings**. Four tabs:
   brightness, wake time, and a button to preview it
 * **Player:** player name, clan, and weather location (search a town with
   [Open-Meteo geocoding](https://open-meteo.com/en/docs/geocoding-api) and pick one)
+* **Sports:** favourite teams; **+ Add team** picks a league (NFL, NBA, MLB,
+  NHL, MLS, WNBA, Premier League, college football and basketball) and filters
+  its teams by name
 
 Changes apply as you tap. Player, clan, place and units reload the page when
 you tap **Done**. Only the values that differ from `config.js` are saved, in
@@ -115,6 +122,17 @@ The price shown is the middle of the current instant-buy and instant-sell
 prices; the change is against the hourly average from 24 hours earlier.
 The default watchlist is `ticker.items` in `config.js`; edits made on the
 screen are saved in localStorage and take over from it.
+
+### Sports
+
+Scores come from ESPN's public site API (`site.api.espn.com`, no key). It is
+not an official, documented API, so it could change without notice; all of it
+lives in the "sports" section of `app.js`. Each team's schedule is fetched every
+15 minutes and its team page (which carries the live score) every 10 minutes,
+or every 30 seconds while a game is on or about to start. On the Pi everything
+goes through `server.py`, because ESPN's team endpoint sends no CORS headers;
+opened as a file, only the schedules (records, results, upcoming games) load.
+The default teams are in `sports.teams` in `config.js`.
 
 ### Night mode
 
@@ -147,7 +165,7 @@ is in `config.js`: edit it and reload. Settings changed on the screen win over
 
 Preview a single scene on any computer by opening `index.html` directly (uses
 the sample data), optionally with a hash:
-`index.html#scene=stats`, `#scene=gains`, `#scene=pets`, `#scene=clan`,
+`index.html#scene=stats`, `#scene=gains`, `#scene=pets`, `#scene=clan`, `#scene=sports`,
 `#scene=max`, `#scene=Mining`, `#settings=1&tab=2`, `#night=1` (or `#night=0`).
 
 Run it with live data on any computer with Python 3:

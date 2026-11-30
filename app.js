@@ -414,6 +414,7 @@
     if (btn) {
       if (btn.dataset.act === "done") setEditing(false);
       if (btn.dataset.act === "settings") { setEditing(false); openSettings(); }
+      if (btn.dataset.act === "widget") changeWidget();
       if (btn.dataset.act === "reset") {
         if (saved.slots) delete saved.slots[current];
         saveLayout(); renderLayout(); setEditing(true);
@@ -438,6 +439,27 @@
       slot.classList.remove("picked");
     }
     picked = null;
+  }
+
+  // Edit mode: tap one block, then "Change block" to cycle what it shows
+  // (any widget not already on screen; the animation block stays put).
+  function changeWidget() {
+    if (!picked) return toast("Tap a block first, then Change block");
+    const name = picked.dataset.slot;
+    const slots = slotsFor(current);
+    if (slots[name] === "stage") return toast("The animation block can only be swapped");
+    const used = new Set(Object.values(slots));
+    const choices = Object.keys(WIDGETS).filter((w) => w !== "stage" && (w === slots[name] || !used.has(w)));
+    slots[name] = choices[(choices.indexOf(slots[name]) + 1) % choices.length];
+    saved.slots = saved.slots || {};
+    saved.slots[current] = slots;
+    saveLayout();
+    renderLayout();
+    picked = document.querySelector(`.slot[data-slot="${name}"]`);
+    picked.classList.add("picked");
+    clearTimeout(editTimer);
+    editTimer = setTimeout(() => setEditing(false), 60000);
+    toast(`Block: ${WIDGETS[slots[name]].title || slots[name]}`);
   }
 
   function nextNow() {
@@ -602,7 +624,8 @@
 
   // Info pages take turns; pages that need Wise Old Man are skipped if it's unreachable.
   let infoIdx = 0;
-  const available = (t) => (t === "gains" || t === "clan") ? !!(wom && (t === "gains" ? wom.week : wom.group)) : true;
+  const available = (t) => t === "sports" ? Object.values(sports.teams).some((x) => x.name)
+    : (t === "gains" || t === "clan") ? !!(wom && (t === "gains" ? wom.week : wom.group)) : true;
   function nextScene() {
     peekScene();
     const sc = queue.shift();
@@ -1068,12 +1091,210 @@
     renderWatch();
   }
 
+  /* ---------------- sports: favourite teams (ESPN) ----------------
+     ESPN's public site API (no key). Per team: the season schedule (record,
+     last result, upcoming games) every 15 min, and the team endpoint, whose
+     nextEvent carries the live score, every 10 min, or every 30 s while a game
+     is on or about to start. On the Pi both go through server.py (the team
+     endpoint sends no CORS headers); opened as a file, only the schedule works.
+  */
+  const LEAGUES = {
+    nfl: ["football/nfl", "NFL"], nba: ["basketball/nba", "NBA"], mlb: ["baseball/mlb", "MLB"],
+    nhl: ["hockey/nhl", "NHL"], mls: ["soccer/usa.1", "MLS"], wnba: ["basketball/wnba", "WNBA"],
+    epl: ["soccer/eng.1", "Premier League"], ncaaf: ["football/college-football", "College FB"],
+    ncaab: ["basketball/mens-college-basketball", "College BB"],
+  };
+  const SPORTS = LOCAL_FILE ? "https://site.api.espn.com/apis/site/v2/sports" : "/api/sports";
+  const sports = { teams: {}, loadedAt: 0 };   // "nfl:6" -> team state
+  const teamKey = (t) => `${t.league}:${t.id}`;
+
+  async function espn(path) {
+    const r = await fetch(`${SPORTS}/${path}`);
+    if (!r.ok) throw new Error(`${path}: ${r.status}`);
+    return r.json();
+  }
+
+  function normEvent(e, teamId) {
+    const c = (e.competitions || [])[0];
+    if (!c || !c.competitors || c.competitors.length < 2) return null;
+    const st = (c.status && c.status.type) || {};
+    const side = (x) => ({
+      id: String(x.team.id), abbr: x.team.abbreviation, name: x.team.shortDisplayName || x.team.displayName,
+      logo: (x.team.logos && x.team.logos[0] && x.team.logos[0].href) || x.team.logo || "",
+      score: x.score && typeof x.score === "object" ? x.score.displayValue : x.score, winner: x.winner,
+    });
+    const usC = c.competitors.find((x) => String(x.team.id) === String(teamId)) || c.competitors[0];
+    const themC = c.competitors.find((x) => x !== usC);
+    const bcs = c.broadcasts || [];
+    const bc = bcs.find((b) => b.market && b.market.type === "National")
+      || bcs.find((b) => b.market && b.market.type && b.market.type.toLowerCase() === usC.homeAway && b.type && b.type.shortName === "TV")
+      || bcs[0];
+    return {
+      id: e.id, date: new Date(e.date), timeValid: e.timeValid !== false,
+      state: st.state, completed: !!st.completed, detail: st.shortDetail || st.detail || "",
+      home: usC.homeAway === "home", neutral: !!c.neutralSite, us: side(usC), them: side(themC),
+      tv: bc ? (bc.media && bc.media.shortName) || (bc.names && bc.names[0]) || "" : "",
+    };
+  }
+
+  async function loadTeam(cfg) {
+    const key = teamKey(cfg), L = LEAGUES[cfg.league];
+    if (!L) return;
+    const t = sports.teams[key] || (sports.teams[key] = { key, league: cfg.league, id: String(cfg.id), events: {}, schedAt: 0 });
+    if (Date.now() - t.schedAt > 15 * 60000) {
+      try {
+        const j = await espn(`${L[0]}/teams/${cfg.id}/schedule`);
+        t.name = j.team.displayName; t.short = j.team.shortDisplayName || j.team.name; t.abbr = j.team.abbreviation;
+        t.logo = j.team.logo; t.color = j.team.color;
+        t.record = j.team.recordSummary || t.record; t.standing = j.team.standingSummary || t.standing;
+        for (const e of j.events || []) { const n = normEvent(e, cfg.id); if (n) t.events[n.id] = n; }
+        t.schedAt = Date.now();
+      } catch (e) { console.warn("schedule", key, e); }
+    }
+    if (LOCAL_FILE) return;
+    try {
+      const tm = (await espn(`${L[0]}/teams/${cfg.id}`)).team;
+      t.name = tm.displayName; t.abbr = tm.abbreviation; t.short = tm.shortDisplayName || t.short;
+      t.logo = (tm.logos && tm.logos[0] && tm.logos[0].href) || t.logo;
+      const total = ((tm.record && tm.record.items) || []).find((i) => i.type === "total");
+      if (total) t.record = total.summary;
+      if (tm.standingSummary) t.standing = tm.standingSummary;
+      for (const e of tm.nextEvent || []) { const n = normEvent(e, cfg.id); if (n) t.events[n.id] = n; }
+    } catch (e) { console.warn("team", key, e); }
+  }
+
+  // The games worth showing for one team.
+  function teamGames(t) {
+    const all = Object.values(t.events).sort((a, b) => a.date - b.date);
+    const now = Date.now();
+    return {
+      live: all.find((g) => g.state === "in"),
+      last: all.filter((g) => g.completed).pop(),
+      next: all.filter((g) => g.state === "pre" && g.date.getTime() > now - 6 * 3600000),
+    };
+  }
+  // One game per team for the small widget: live, else a result from the last 12 h, else the next game.
+  function featured(t) {
+    const g = teamGames(t);
+    if (g.live) return { g: g.live, rank: 0 };
+    if (g.last && Date.now() - g.last.date.getTime() < 12 * 3600000) return { g: g.last, rank: 1 };
+    if (g.next[0]) return { g: g.next[0], rank: 2 };
+    return g.last ? { g: g.last, rank: 3 } : null;
+  }
+
+  let sportsTimer = null;
+  async function loadSports() {
+    clearTimeout(sportsTimer);
+    const cfgs = ((C.sports && C.sports.teams) || []).filter((t) => LEAGUES[t.league]);
+    const keep = new Set(cfgs.map(teamKey));
+    for (const k of Object.keys(sports.teams)) if (!keep.has(k)) delete sports.teams[k];
+    await Promise.all(cfgs.map(loadTeam));
+    sports.loadedAt = Date.now();
+    updateWidgets();
+    if (settingsOpen && !textEdit) renderSettings();   // team names in the Sports tab
+    // Poll fast while a game is on or about to start.
+    const hot = Object.values(sports.teams).some((t) => {
+      const g = teamGames(t);
+      return g.live || (g.next[0] && g.next[0].date.getTime() - Date.now() < 20 * 60000);
+    });
+    sportsTimer = setTimeout(loadSports, hot && !LOCAL_FILE ? 30000 : 10 * 60000);
+  }
+
+  const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  function clockStr(d) {
+    const h = d.getHours(), m = pad2(d.getMinutes());
+    return C.clock24 ? `${pad2(h)}:${m}` : `${h % 12 || 12}:${m} ${h < 12 ? "AM" : "PM"}`;
+  }
+  function whenStr(g) {
+    const d = g.date, now = new Date();
+    const day0 = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+    const days = Math.round((day0(d) - day0(now)) / 86400000);
+    const day = days === 0 ? "Today" : days === 1 ? "Tomorrow" : days > 1 && days < 7 ? DAYS[d.getDay()] : `${MONTHS[d.getMonth()]} ${d.getDate()}`;
+    return g.timeValid ? `${day} ${clockStr(d)}` : `${day} · TBD`;
+  }
+  const shortDay = (d) => `${DAYS[d.getDay()]} ${MONTHS[d.getMonth()]} ${d.getDate()}`;
+  const vsAt = (g) => (g.neutral ? "vs" : g.home ? "vs" : "@");
+  function resultTag(g) {
+    const r = g.us.winner ? "W" : g.them.winner ? "L" : "T";
+    return `<span class="sp-res ${r}">${r}</span>`;
+  }
+  const logoImg = (src, cls = "sp-logo") => src ? `<img class="${cls}" src="${src}" alt="" onerror="this.style.visibility='hidden'">` : `<span class="${cls}"></span>`;
+
+  WIDGETS.sports = {
+    title: "Sports",
+    html() {
+      const teams = Object.values(sports.teams).filter((t) => t.name);
+      if (!((C.sports && C.sports.teams) || []).length) return `<div class="w-sports"><div class="dim sp-empty">Add teams in ⚙ Settings → Sports</div></div>`;
+      if (!teams.length) return `<div class="w-sports"><div class="dim sp-empty">Loading scores…</div></div>`;
+      const rows = teams.map((t) => ({ t, f: featured(t) })).filter((x) => x.f)
+        .sort((a, b) => a.f.rank - b.f.rank || a.f.g.date - b.f.g.date);
+      return `<div class="w-sports">${rows.map(({ t, f }) => {
+        const g = f.g, scored = g.state !== "pre";
+        const status = g.state === "in" ? `<span class="sp-live">● ${g.detail}</span>`
+          : g.completed ? `${resultTag(g)}<span class="sp-st">${f.rank === 1 ? "Final" : shortDay(g.date)}</span>`
+          : `<span class="sp-st">${g.state === "pre" ? whenStr(g) : g.detail}</span>`;
+        return `<div class="sp-row ${g.state}">
+          ${logoImg(g.us.logo)}<span class="sp-ab">${g.us.abbr}</span>${scored ? `<span class="sp-sc">${g.us.score ?? ""}</span>` : ""}
+          <span class="sp-at">${vsAt(g)}</span>
+          ${logoImg(g.them.logo)}<span class="sp-ab">${g.them.abbr}</span>${scored ? `<span class="sp-sc">${g.them.score ?? ""}</span>` : ""}
+          <span class="sp-right">${status}</span>
+        </div>`;
+      }).join("")}</div>`;
+    },
+  };
+
+  function sportsScene() {
+    const order = ((C.sports && C.sports.teams) || []).map(teamKey);
+    const teams = order.map((k) => sports.teams[k]).filter((t) => t && t.name).slice(0, 6);
+    const line = (k, g, extra = "") => `<div class="sp-line"><span class="k">${k}</span>${extra}
+      <span class="opp">${vsAt(g)} ${logoImg(g.them.logo, "sp-mini")}${g.them.name}</span>`;
+    return `
+      <div class="view info-view sports-view">
+        <h2>Your teams <span class="sub">scores and schedules from ESPN</span></h2>
+        <div class="sp-cards n${teams.length}">
+          ${teams.map((t) => {
+            const g = teamGames(t);
+            const live = g.live ? `
+              <div class="sp-big">
+                ${logoImg(g.live.us.logo, "sp-blogo")}<span class="sc">${g.live.us.score ?? 0}</span>
+                <span class="dash">–</span>
+                <span class="sc">${g.live.them.score ?? 0}</span>${logoImg(g.live.them.logo, "sp-blogo")}
+                <span class="sp-live">● LIVE · ${g.live.detail}</span>
+              </div>` : "";
+            const last = g.last ? `${line("Last", g.last, `${resultTag(g.last)}<b>${g.last.us.score}–${g.last.them.score}</b>`)}<span class="when">${shortDay(g.last.date)}</span></div>` : "";
+            const next = g.next.filter((x) => x !== g.live).slice(0, g.live ? 1 : 2)
+              .map((x, i) => `${line(i ? "Then" : "Next", x)}<span class="when">${whenStr(x)}${x.tv ? ` · ${x.tv}` : ""}</span></div>`).join("");
+            return `
+              <div class="sp-card${g.live ? " is-live" : ""}" style="--team:#${t.color || "6e6150"}">
+                <div class="sp-head">${logoImg(t.logo, "sp-tlogo")}
+                  <div class="nm">${t.name}<small>${[t.record, t.standing].filter(Boolean).join(" · ")}</small></div>
+                  <span class="lg">${LEAGUES[t.league][1]}</span></div>
+                ${live}${last}${next || (g.live ? "" : `<div class="sp-line dim">No games scheduled</div>`)}
+              </div>`;
+          }).join("")}
+        </div>
+      </div>`;
+  }
+  INFO_SCENES.sports = sportsScene;
+
+  // Team lists for the settings picker, fetched once per league.
+  const leagueTeams = {};
+  async function loadLeagueTeams(league) {
+    if (leagueTeams[league]) return leagueTeams[league];
+    const j = await espn(`${LEAGUES[league][0]}/teams${LOCAL_FILE ? "?limit=1000" : ""}`);
+    return (leagueTeams[league] = ((j.sports[0].leagues[0].teams) || []).map(({ team: t }) => ({
+      league, id: String(t.id), name: t.displayName, abbr: t.abbreviation,
+      logo: t.logos && t.logos[0] && t.logos[0].href,
+    })).sort((a, b) => a.name.localeCompare(b.name)));
+  }
+
   /* ---------------- settings menu (press and hold → ⚙ Settings, or "s") ----------------
      Each entry edits one config.js value. Changes apply right away and are saved
      in localStorage (only the ones that differ from config.js). Player, clan,
      weather place and units reload the page when the menu closes.
   */
-  const TABS = ["Display", "Pages", "Night", "Player"];
+  const TABS = ["Display", "Pages", "Night", "Player", "Sports"];
   const RELOAD = new Set(["player", "clan", "city", "lat", "lon", "units"]);
   const pad2 = (n) => String(n).padStart(2, "0");
   const fmtTime = (v) => {
@@ -1092,7 +1313,7 @@
     { tab: 1, label: "Info page every", path: "statsEvery", type: "step", min: 1, max: 23, step: 1, fmt: (v) => `${v} animation${v > 1 ? "s" : ""}` },
     { tab: 1, label: "Each info page", path: "statsSeconds", type: "step", min: 5, max: 90, step: 5, fmt: (v) => `${v} seconds` },
     { tab: 1, label: "Info pages", path: "infoPages", type: "checks",
-      options: [["stats", "Stats"], ["gains", "Gains"], ["pets", "Pet odds"], ["clan", "Clan"]] },
+      options: [["stats", "Stats"], ["gains", "Gains"], ["pets", "Pet odds"], ["clan", "Clan"], ["sports", "Sports"]] },
 
     { tab: 2, label: "Night mode", path: "night.enabled", type: "choice", options: [[true, "On"], [false, "Off"]] },
     { tab: 2, label: "Starts", path: "night.start", type: "time" },
@@ -1105,6 +1326,8 @@
     { tab: 3, label: "Player", path: "player", type: "text", hint: "RuneScape name, as on the hiscores" },
     { tab: 3, label: "Clan", path: "clan", type: "text", empty: "Biggest group", hint: "Part of the Wise Old Man group name. Empty = biggest group he's in." },
     { tab: 3, label: "Weather", path: "city", type: "city", hint: "Type a town, then Search and pick one" },
+
+    { tab: 4, label: "Teams", path: "sports.teams", type: "teams", after: () => loadSports() },
   ];
   const PATHS = [...SETTINGS.filter((s) => s.path).map((s) => s.path), "lat", "lon"];
 
@@ -1117,6 +1340,7 @@
     setPath(C, s.path, v);
     if (RELOAD.has(s.path)) needReload = true;
     saveSettings();
+    if (s.after) s.after();
   }
 
   function saveSettings() {
@@ -1150,13 +1374,48 @@
           <button data-s="text" data-n="${n}">Change</button>`;
       case "run":
         return `<button data-s="run" data-n="${n}">${s.text}</button>`;
+      case "teams":
+        return (v || []).map((t, o) => {
+          const st = sports.teams[teamKey(t)];
+          const name = (st && st.name) || `${(LEAGUES[t.league] || [, t.league])[1]} #${t.id}`;
+          return `<span class="chip">${logoImg(st && st.logo, "sp-mini")}${name}<button data-s="tremove" data-n="${n}" data-o="${o}">✕</button></span>`;
+        }).join("") + `<button data-s="tadd" data-n="${n}">+ Add team</button>`;
     }
     return "";
   }
 
-  function keysHtml(attr) {
+  function teamPickerHtml() {
+    const t = textEdit;
+    const words = t.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const mine = new Set((sGet(t.spec) || []).map(teamKey));
+    const list = (t.teams || []).filter((x) => words.every((w) => `${x.name} ${x.abbr}`.toLowerCase().includes(w))).slice(0, 6);
+    return `
+      <div class="wl-box st-box">
+        <div class="wl-head"><h2>Add teams</h2><button class="primary" data-s="cancel">Done</button></div>
+        <div class="st-leagues">${Object.entries(LEAGUES).map(([k, [, name]]) =>
+          `<button class="seg${k === t.league ? " on" : ""}" data-s="league" data-o="${k}">${name}</button>`).join("")}</div>
+        <div class="wl-search"><span class="q">${t.value || `<span class="dim">Filter by name…</span>`}</span><span class="caret"></span></div>
+        <div class="wl-results st-teams">${t.busy ? `<div class="dim">Loading teams…</div>`
+          : list.map((x) => {
+            const on = mine.has(teamKey(x));
+            return `<button class="res${on ? " on" : ""}" data-s="tpick" data-o="${x.id}">${logoImg(x.logo, "sp-mini")}<span class="rn">${x.name}</span><span class="rp">${x.abbr}</span><span class="ra">${on ? "✓" : "+"}</span></button>`;
+          }).join("") || `<div class="dim">No matching teams</div>`}</div>
+        ${keysHtml("s", false)}
+      </div>`;
+  }
+
+  async function loadPickerTeams() {
+    const t = textEdit;
+    t.busy = true; t.teams = null; renderSettings();
+    try { t.teams = await loadLeagueTeams(t.league); }
+    catch (e) { t.teams = []; toast("Couldn't load the team list"); }
+    t.busy = false;
+    if (textEdit === t) renderSettings();
+  }
+
+  function keysHtml(attr, digits = true) {
     const upper = textEdit.shift !== (!textEdit.value || textEdit.value.endsWith(" "));
-    const rows = ["1234567890", ...KEYS];
+    const rows = digits ? ["1234567890", ...KEYS] : KEYS;
     return `<div class="wl-keys">
       ${rows.map((row) => `<div class="krow">${[...row].map((k) => `<button data-${attr}="key" data-k="${k}">${upper ? k : k.toLowerCase()}</button>`).join("")}</div>`).join("")}
       <div class="krow"><button class="${textEdit.shift ? "on" : ""}" data-${attr}="shift">⇧</button><button class="wide" data-${attr}="key" data-k=" ">space</button><button data-${attr}="back">⌫</button><button data-${attr}="clear">clear</button></div>
@@ -1165,6 +1424,7 @@
 
   function renderSettings() {
     const el = $("settings");
+    if (textEdit && textEdit.spec.type === "teams") { el.innerHTML = teamPickerHtml(); return; }
     if (textEdit) {
       const s = textEdit.spec, city = s.type === "city";
       const res = textEdit.results;
@@ -1188,7 +1448,7 @@
         <div class="st-tabs">${TABS.map((t, i) => `<button class="${i === sTab ? "on" : ""}" data-s="tab" data-i="${i}">${t}</button>`).join("")}</div>
         <div class="st-rows">
           ${SETTINGS.map((s, n) => s.tab !== sTab ? "" :
-            `<div class="st-row"><span class="st-label">${s.label}</span><div class="st-ctl">${controlHtml(s, n)}</div></div>`).join("")}
+            `<div class="st-row${s.type === "teams" ? " st-col" : ""}"><span class="st-label">${s.label}</span><div class="st-ctl">${controlHtml(s, n)}</div></div>`).join("")}
         </div>
         <div class="st-foot">
           <span class="dim">${needReload ? "Player / weather changes apply when you tap Done." : "Changes are saved on this screen and apply right away."}</span>
@@ -1258,6 +1518,14 @@
         case "back": t.value = t.value.slice(0, -1); t.results = null; break;
         case "clear": t.value = ""; t.results = null; break;
         case "cancel": textEdit = null; break;
+        case "league": t.league = btn.dataset.o; t.value = ""; loadPickerTeams(); return;
+        case "tpick": {
+          const cur = sGet(t.spec) || [];
+          const key = `${t.league}:${btn.dataset.o}`;
+          sSet(t.spec, cur.some((x) => teamKey(x) === key) ? cur.filter((x) => teamKey(x) !== key)
+            : [...cur, { league: t.league, id: btn.dataset.o }]);
+          break;
+        }
         case "ok":
           if (t.spec.type === "city") { searchPlaces(); return; }
           sSet(t.spec, t.value.trim()); textEdit = null; break;
@@ -1295,6 +1563,11 @@
       }
       case "text": textEdit = { spec: s, value: sGet(s) || "", shift: false, results: null }; break;
       case "run": return s.run();
+      case "tremove": sSet(s, sGet(s).filter((_, i) => i !== Number(btn.dataset.o))); break;
+      case "tadd":
+        textEdit = { spec: s, value: "", shift: false, results: null, league: "nfl", teams: null };
+        loadPickerTeams();
+        return;
       case "resetall":
         if (!resetArmed) { resetArmed = true; break; }
         localStorage.removeItem(SETTINGS_KEY);
@@ -1378,12 +1651,18 @@
       openSettings();
       const f = SETTINGS.find((s) => s.path && s.path === params.get("field"));
       if (f) {
-        textEdit = { spec: f, value: params.get("q") ?? (sGet(f) || ""), shift: false, results: null };
-        if (f.type === "city" && params.get("q")) searchPlaces(); else renderSettings();
+        if (f.type === "teams") {
+          textEdit = { spec: f, value: params.get("q") || "", shift: false, results: null, league: params.get("league") || "nfl" };
+          loadPickerTeams();
+        } else {
+          textEdit = { spec: f, value: params.get("q") ?? (sGet(f) || ""), shift: false, results: null };
+          if (f.type === "city" && params.get("q")) searchPlaces(); else renderSettings();
+        }
       }
     }
     loadWeather();
     setInterval(loadWeather, C.weatherRefreshMinutes * 60000);
+    loadSports();                            // reschedules itself (faster during games)
 
     womUpdate();
     setInterval(womUpdate, C.womUpdateHours * 3600000);

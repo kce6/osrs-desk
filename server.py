@@ -6,6 +6,7 @@
   /wiki/<file>      -> OSRS Wiki image, downloaded once and cached in ./cache
   /api/prices/<ep>  -> OSRS Wiki real-time GE prices (mapping, latest, timeseries),
                        cached, with the descriptive User-Agent the wiki asks for
+  /api/sports/...   -> ESPN scores/schedules for favourite teams (cached)
 
 Run:  python3 server.py      then open http://localhost:8080
 """
@@ -34,6 +35,10 @@ PRICE_ENDPOINTS = {
     "timeseries": (600, ("id", "timestep")),
 }
 _price_cache = {}  # full upstream URL -> (time, bytes)
+# ESPN's public (undocumented) site API: scores and schedules, no key needed.
+SPORTS_URL = "https://site.api.espn.com/apis/site/v2/sports/"
+SPORTS_PATH = re.compile(r"^([a-z]+)/([a-z0-9.\-]+)/teams(?:/(\d{1,6})(/schedule)?)?$")
+SPORTS_TTL = {"teams": 24 * 3600, "team": 30, "schedule": 30 * 60}
 SAFE_NAME = re.compile(r"^[\w .'()&+-]{1,120}\.(gif|png|jpg|jpeg|webp)$", re.I)
 TYPES = {"gif": "image/gif", "png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "webp": "image/webp"}
 
@@ -71,6 +76,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self.wiki(urllib.parse.unquote(url.path[len("/wiki/"):]))
         if url.path.startswith("/api/prices/"):
             return self.prices(url.path[len("/api/prices/"):], urllib.parse.parse_qs(url.query))
+        if url.path.startswith("/api/sports/"):
+            return self.sports(url.path[len("/api/sports/"):])
         if url.path.startswith("/cache/") or url.path.endswith(".py"):
             return self.send_error(404)
         return super().do_GET()
@@ -105,6 +112,17 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         ttl, allowed = PRICE_ENDPOINTS[endpoint]
         params = {k: qs[k][0] for k in allowed if k in qs and re.fullmatch(r"[\w]{1,12}", qs[k][0])}
         upstream = PRICES_URL + endpoint + ("?" + urllib.parse.urlencode(params) if params else "")
+        return self.cached_json(upstream, ttl)
+
+    def sports(self, path):
+        m = SPORTS_PATH.match(path)
+        if not m:
+            return self.send_error(404)
+        kind = "schedule" if m.group(4) else "team" if m.group(3) else "teams"
+        upstream = SPORTS_URL + path + ("?limit=1000" if kind == "teams" else "")
+        return self.cached_json(upstream, SPORTS_TTL[kind])
+
+    def cached_json(self, upstream, ttl):
         now = time.time()
         with _lock:
             hit = _price_cache.get(upstream)
@@ -119,7 +137,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         except Exception:
             if hit:  # upstream down: serve the last good copy
                 return self.send_bytes(hit[1], "application/json")
-            return self.send_error(502, "prices unreachable")
+            return self.send_error(502, "upstream unreachable")
 
     def wiki(self, name):
         name = name.replace(" ", "_")
