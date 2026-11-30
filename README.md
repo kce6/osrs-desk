@@ -16,7 +16,7 @@ Chromium (kiosk)  ──►  server.py on localhost:8080
                          ├─ /wiki/<file>     → OSRS Wiki images, downloaded once and cached in ./cache
                          └─ /api/prices/...  → OSRS Wiki real-time GE prices (cached)
 Straight from the browser (both allow cross-origin requests, no API key):
-  Open-Meteo        → weather
+  Open-Meteo        → weather, and place search in the settings menu
   Wise Old Man API  → gains, clan, competitions (~7 requests/hour; their limit is 20/min)
 ```
 
@@ -82,11 +82,29 @@ widget go in any slot. A new widget is one entry in `WIDGETS` in `app.js`
 |---|---|
 | Tap the animations | Next scene |
 | Swipe left / right | Next / previous layout |
-| Press and hold | Edit mode: tap two blocks to swap them; **Reset** or **Done** |
+| Press and hold | Edit mode: tap two blocks to swap them; **⚙ Settings**, **Reset** or **Done** |
 | Tap the GE ticker | Watchlist: search items with the on-screen keyboard, tap to add, ✕ to remove |
 | Tap at night | Wake the screen for a couple of minutes |
 
-Keyboard: `←`/`→` layouts, `space` next scene, `e` edit mode, `g` watchlist, `Esc` exit.
+Keyboard: `←`/`→` layouts, `space` next scene, `e` edit mode, `g` watchlist, `s` settings, `Esc` exit.
+
+### Settings menu
+
+Press and hold anywhere, then tap **⚙ Settings**. Four tabs:
+
+* **Display:** layout, 12/24-hour clock, °F/°C, ticker speed, edit the watchlist
+* **Pages:** how long each animation and info page stays up, how often info
+  pages come round, and which info pages are shown
+* **Night:** on/off, start and end times, dim clock / dimmed / black,
+  brightness, wake time, and a button to preview it
+* **Player:** player name, clan, and weather location (search a town with
+  [Open-Meteo geocoding](https://open-meteo.com/en/docs/geocoding-api) and pick one)
+
+Changes apply as you tap. Player, clan, place and units reload the page when
+you tap **Done**. Only the values that differ from `config.js` are saved, in
+localStorage (`osrsDeskSettings`), so `config.js` stays the defaults;
+**Reset to defaults** (tap twice) clears them. Adding a setting is one line in
+`SETTINGS` in `app.js`.
 
 ### GE ticker
 
@@ -123,12 +141,14 @@ Preview any layout with `index.html#layout=cinema` (add `&edit=1` for edit mode)
 
 ## Change things
 
-Edit `config.js` and reload. To change the player, just change `player`.
+Most things can be changed from the on-screen settings menu. Everything else
+is in `config.js`: edit it and reload. Settings changed on the screen win over
+`config.js` until they are reset.
 
 Preview a single scene on any computer by opening `index.html` directly (uses
 the sample data), optionally with a hash:
 `index.html#scene=stats`, `#scene=gains`, `#scene=pets`, `#scene=clan`,
-`#scene=max`, `#scene=Mining`.
+`#scene=max`, `#scene=Mining`, `#settings=1&tab=2`, `#night=1` (or `#night=0`).
 
 Run it with live data on any computer with Python 3:
 

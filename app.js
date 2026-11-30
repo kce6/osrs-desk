@@ -4,6 +4,15 @@
   const C = window.CONFIG;
   const LOCAL_FILE = location.protocol === "file:";
 
+  // Settings changed in the on-screen menu are saved in localStorage as
+  // {"night.start": "22:30", ...} and laid over config.js here.
+  const SETTINGS_KEY = "osrsDeskSettings";
+  const DEFAULTS = JSON.parse(JSON.stringify(C));
+  const getPath = (o, p) => p.split(".").reduce((x, k) => (x == null ? x : x[k]), o);
+  const setPath = (o, p, v) => { const ks = p.split("."), last = ks.pop(); ks.reduce((x, k) => (x[k] = x[k] || {}), o)[last] = v; };
+  const overrides = (() => { try { return JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}") || {}; } catch (e) { return {}; } })();
+  for (const [p, v] of Object.entries(overrides)) setPath(C, p, v);
+
   // Hiscore skill name -> wiki file names. Sailing is left out on purpose.
   // `glow` tints the light behind each animation.
   const SKILLS = [
@@ -404,6 +413,7 @@
     const btn = target.closest("[data-act]");
     if (btn) {
       if (btn.dataset.act === "done") setEditing(false);
+      if (btn.dataset.act === "settings") { setEditing(false); openSettings(); }
       if (btn.dataset.act === "reset") {
         if (saved.slots) delete saved.slots[current];
         saveLayout(); renderLayout(); setEditing(true);
@@ -447,6 +457,11 @@
         if (btn) watchAction(btn);
         return;
       }
+      if (settingsOpen) {                              // so does the settings menu
+        const btn = ev.target.closest("[data-s]");
+        if (btn) settingsAction(btn);
+        return;
+      }
       down = { x: ev.clientX, y: ev.clientY, target: ev.target };
       longPressed = false;
       clearTimeout(pressTimer);
@@ -470,7 +485,9 @@
     document.addEventListener("keydown", (ev) => {
       if (wakeIfNight()) return;
       if (watchOpen) return watchKey(ev);
+      if (settingsOpen) return settingsKey(ev);
       if (ev.key === "g") return openWatch();
+      if (ev.key === "s") return openSettings();
       if (ev.key === "ArrowRight") cycleLayout(1);
       else if (ev.key === "ArrowLeft") cycleLayout(-1);
       else if (ev.key === " ") nextNow();
@@ -1051,6 +1068,258 @@
     renderWatch();
   }
 
+  /* ---------------- settings menu (press and hold → ⚙ Settings, or "s") ----------------
+     Each entry edits one config.js value. Changes apply right away and are saved
+     in localStorage (only the ones that differ from config.js). Player, clan,
+     weather place and units reload the page when the menu closes.
+  */
+  const TABS = ["Display", "Pages", "Night", "Player"];
+  const RELOAD = new Set(["player", "clan", "city", "lat", "lon", "units"]);
+  const pad2 = (n) => String(n).padStart(2, "0");
+  const fmtTime = (v) => {
+    const [h, m] = v.split(":").map(Number);
+    return C.clock24 ? `${pad2(h)}:${pad2(m)}` : `${h % 12 || 12}:${pad2(m)} ${h < 12 ? "AM" : "PM"}`;
+  };
+  const SETTINGS = [
+    { tab: 0, label: "Layout", type: "choice", noPath: true,
+      get: () => current, set: (v) => setLayout(v), options: () => layoutNames.map((n) => [n, C.layouts[n].name || n]) },
+    { tab: 0, label: "Clock", path: "clock24", type: "choice", options: [[false, "12-hour"], [true, "24-hour"]] },
+    { tab: 0, label: "Temperature", path: "units", type: "choice", options: [["fahrenheit", "°F"], ["celsius", "°C"]] },
+    { tab: 0, label: "Ticker speed", path: "ticker.secondsPerItem", type: "step", min: 2, max: 20, step: 1, fmt: (v) => `${v} s per item` },
+    { tab: 0, label: "Ticker items", type: "run", text: "Edit watchlist…", run: () => { closeSettings(); openWatch(); } },
+
+    { tab: 1, label: "Each animation", path: "sceneSeconds", type: "step", min: 4, max: 60, step: 2, fmt: (v) => `${v} seconds` },
+    { tab: 1, label: "Info page every", path: "statsEvery", type: "step", min: 1, max: 23, step: 1, fmt: (v) => `${v} animation${v > 1 ? "s" : ""}` },
+    { tab: 1, label: "Each info page", path: "statsSeconds", type: "step", min: 5, max: 90, step: 5, fmt: (v) => `${v} seconds` },
+    { tab: 1, label: "Info pages", path: "infoPages", type: "checks",
+      options: [["stats", "Stats"], ["gains", "Gains"], ["pets", "Pet odds"], ["clan", "Clan"]] },
+
+    { tab: 2, label: "Night mode", path: "night.enabled", type: "choice", options: [[true, "On"], [false, "Off"]] },
+    { tab: 2, label: "Starts", path: "night.start", type: "time" },
+    { tab: 2, label: "Ends", path: "night.end", type: "time" },
+    { tab: 2, label: "Screen at night", path: "night.mode", type: "choice", options: [["clock", "Dim clock"], ["dim", "Dimmed"], ["off", "Black"]] },
+    { tab: 2, label: "Night brightness", path: "night.dim", type: "step", min: 0.05, max: 0.8, step: 0.05, fmt: (v) => `${Math.round(v * 100)}%` },
+    { tab: 2, label: "Tap wakes it for", path: "night.wakeMinutes", type: "step", min: 1, max: 15, step: 1, fmt: (v) => `${v} min` },
+    { tab: 2, label: "Preview", type: "run", text: "Show night screen", run: () => { closeSettings(); previewNight(); } },
+
+    { tab: 3, label: "Player", path: "player", type: "text", hint: "RuneScape name, as on the hiscores" },
+    { tab: 3, label: "Clan", path: "clan", type: "text", empty: "Biggest group", hint: "Part of the Wise Old Man group name. Empty = biggest group he's in." },
+    { tab: 3, label: "Weather", path: "city", type: "city", hint: "Type a town, then Search and pick one" },
+  ];
+  const PATHS = [...SETTINGS.filter((s) => s.path).map((s) => s.path), "lat", "lon"];
+
+  let settingsOpen = false, sTab = 0, textEdit = null, needReload = false, resetArmed = false, idleTimer = null;
+  const sGet = (s) => (s.get ? s.get() : s.path ? getPath(C, s.path) : undefined);
+  const sOptions = (s) => (typeof s.options === "function" ? s.options() : s.options);
+
+  function sSet(s, v) {
+    if (s.set) return s.set(v);
+    setPath(C, s.path, v);
+    if (RELOAD.has(s.path)) needReload = true;
+    saveSettings();
+  }
+
+  function saveSettings() {
+    const out = {};
+    for (const p of PATHS) {
+      const v = getPath(C, p);
+      if (JSON.stringify(v) !== JSON.stringify(getPath(DEFAULTS, p))) out[p] = v;
+    }
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify(out));
+    updateWidgets();
+    applyNight();
+  }
+
+  function controlHtml(s, n) {
+    const v = sGet(s);
+    switch (s.type) {
+      case "choice":
+        return sOptions(s).map(([val, label], o) =>
+          `<button class="seg${JSON.stringify(val) === JSON.stringify(v) ? " on" : ""}" data-s="choice" data-n="${n}" data-o="${o}">${label}</button>`).join("");
+      case "checks":
+        return sOptions(s).map(([val, label], o) =>
+          `<button class="seg${v.includes(val) ? " on" : ""}" data-s="check" data-n="${n}" data-o="${o}">${v.includes(val) ? "✓ " : ""}${label}</button>`).join("");
+      case "step":
+      case "time":
+        return `<button class="stp" data-s="step" data-n="${n}" data-d="-1">−</button>
+          <span class="st-val">${s.type === "time" ? fmtTime(v) : s.fmt(v)}</span>
+          <button class="stp" data-s="step" data-n="${n}" data-d="1">+</button>`;
+      case "text":
+      case "city":
+        return `<span class="st-val st-text">${v || `<span class="dim">${s.empty || "—"}</span>`}</span>
+          <button data-s="text" data-n="${n}">Change</button>`;
+      case "run":
+        return `<button data-s="run" data-n="${n}">${s.text}</button>`;
+    }
+    return "";
+  }
+
+  function keysHtml(attr) {
+    const upper = textEdit.shift !== (!textEdit.value || textEdit.value.endsWith(" "));
+    const rows = ["1234567890", ...KEYS];
+    return `<div class="wl-keys">
+      ${rows.map((row) => `<div class="krow">${[...row].map((k) => `<button data-${attr}="key" data-k="${k}">${upper ? k : k.toLowerCase()}</button>`).join("")}</div>`).join("")}
+      <div class="krow"><button class="${textEdit.shift ? "on" : ""}" data-${attr}="shift">⇧</button><button class="wide" data-${attr}="key" data-k=" ">space</button><button data-${attr}="back">⌫</button><button data-${attr}="clear">clear</button></div>
+    </div>`;
+  }
+
+  function renderSettings() {
+    const el = $("settings");
+    if (textEdit) {
+      const s = textEdit.spec, city = s.type === "city";
+      const res = textEdit.results;
+      el.innerHTML = `
+        <div class="wl-box st-box">
+          <div class="wl-head"><h2>${s.label}</h2>
+            <div class="st-btns"><button data-s="cancel">Cancel</button><button class="primary" data-s="ok">${city ? "Search" : "Save"}</button></div></div>
+          <div class="st-hint">${s.hint || ""}</div>
+          <div class="wl-search"><span class="q">${textEdit.value || `<span class="dim">${s.empty || "Type…"}</span>`}</span><span class="caret"></span></div>
+          ${city ? `<div class="wl-results st-places">${
+            textEdit.busy ? `<div class="dim">Searching…</div>`
+            : res ? (res.length ? res.map((r, i) => `<button class="res" data-s="pick" data-o="${i}"><span></span><span class="rn">${r.label}</span><span class="rp">${r.lat.toFixed(2)}, ${r.lon.toFixed(2)}</span><span class="ra">+</span></button>`).join("")
+                    : `<div class="dim">No places found</div>`) : ""}</div>` : ""}
+          ${keysHtml("s")}
+        </div>`;
+      return;
+    }
+    el.innerHTML = `
+      <div class="wl-box st-box">
+        <div class="wl-head"><h2>Settings</h2><button class="primary" data-s="close">Done</button></div>
+        <div class="st-tabs">${TABS.map((t, i) => `<button class="${i === sTab ? "on" : ""}" data-s="tab" data-i="${i}">${t}</button>`).join("")}</div>
+        <div class="st-rows">
+          ${SETTINGS.map((s, n) => s.tab !== sTab ? "" :
+            `<div class="st-row"><span class="st-label">${s.label}</span><div class="st-ctl">${controlHtml(s, n)}</div></div>`).join("")}
+        </div>
+        <div class="st-foot">
+          <span class="dim">${needReload ? "Player / weather changes apply when you tap Done." : "Changes are saved on this screen and apply right away."}</span>
+          <button data-s="resetall">${resetArmed ? "Tap again to reset everything" : "Reset to defaults"}</button>
+        </div>
+      </div>`;
+  }
+
+  function bumpIdle() {
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => settingsOpen && closeSettings(), 180000);   // don't leave it up all day
+  }
+
+  function openSettings() {
+    if (watchOpen) closeWatch();
+    settingsOpen = true; textEdit = null; resetArmed = false;
+    document.body.classList.add("setting");
+    renderSettings();
+    bumpIdle();
+  }
+
+  function closeSettings() {
+    settingsOpen = false; textEdit = null;
+    clearTimeout(idleTimer);
+    document.body.classList.remove("setting");
+    $("settings").innerHTML = "";
+    if (needReload) { toast("Applying…"); setTimeout(() => location.reload(), 400); }
+  }
+
+  let nightPreview = false;
+  function previewNight() { nightPreview = true; wakeUntil = 0; applyNight(); }
+
+  async function searchPlaces() {
+    const q = textEdit.value.trim();
+    if (q.length < 2) return;
+    textEdit.busy = true; renderSettings();
+    const t = textEdit;
+    try {
+      const r = await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(q)}&count=6&language=en&format=json`);
+      const j = await r.json();
+      t.results = (j.results || []).map((p) => ({
+        label: [p.name, p.admin1 && p.admin1 !== p.name ? p.admin1 : null, p.country_code === "US" ? null : p.country].filter(Boolean).join(", "),
+        lat: p.latitude, lon: p.longitude,
+      }));
+    } catch (e) {
+      t.results = [];
+      toast("Couldn't reach the place search");
+    }
+    t.busy = false;
+    if (textEdit === t) renderSettings();
+  }
+
+  function settingsAction(btn) {
+    bumpIdle();
+    const s = SETTINGS[Number(btn.dataset.n)];
+    const act = btn.dataset.s;
+    if (act !== "resetall") resetArmed = false;
+    if (textEdit) {
+      const t = textEdit;
+      switch (act) {
+        case "key": {
+          const upper = t.shift !== (!t.value || t.value.endsWith(" "));
+          t.value += upper ? btn.dataset.k : btn.dataset.k.toLowerCase();
+          t.shift = false; t.results = null; break;
+        }
+        case "shift": t.shift = !t.shift; break;
+        case "back": t.value = t.value.slice(0, -1); t.results = null; break;
+        case "clear": t.value = ""; t.results = null; break;
+        case "cancel": textEdit = null; break;
+        case "ok":
+          if (t.spec.type === "city") { searchPlaces(); return; }
+          sSet(t.spec, t.value.trim()); textEdit = null; break;
+        case "pick": {
+          const p = t.results[Number(btn.dataset.o)];
+          sSet(t.spec, p.label);
+          setPath(C, "lat", Math.round(p.lat * 100) / 100);
+          setPath(C, "lon", Math.round(p.lon * 100) / 100);
+          saveSettings(); textEdit = null; break;
+        }
+      }
+      return renderSettings();
+    }
+    switch (act) {
+      case "close": return closeSettings();
+      case "tab": sTab = Number(btn.dataset.i); break;
+      case "choice": sSet(s, sOptions(s)[Number(btn.dataset.o)][0]); break;
+      case "check": {
+        const val = sOptions(s)[Number(btn.dataset.o)][0];
+        const cur = sGet(s);
+        const next = cur.includes(val) ? cur.filter((x) => x !== val) : sOptions(s).map((o) => o[0]).filter((x) => x === val || cur.includes(x));
+        if (!next.length) { toast("Keep at least one info page"); break; }
+        sSet(s, next); break;
+      }
+      case "step": {
+        const d = Number(btn.dataset.d);
+        if (s.type === "time") {
+          const m = (minutesOf(sGet(s)) + d * 30 + 1440) % 1440;
+          sSet(s, `${pad2(Math.floor(m / 60))}:${pad2(m % 60)}`);
+        } else {
+          const v = Math.round((sGet(s) + d * s.step) * 100) / 100;
+          sSet(s, Math.min(s.max, Math.max(s.min, v)));
+        }
+        break;
+      }
+      case "text": textEdit = { spec: s, value: sGet(s) || "", shift: false, results: null }; break;
+      case "run": return s.run();
+      case "resetall":
+        if (!resetArmed) { resetArmed = true; break; }
+        localStorage.removeItem(SETTINGS_KEY);
+        toast("Settings reset");
+        setTimeout(() => location.reload(), 400);
+        return;
+    }
+    renderSettings();
+  }
+
+  function settingsKey(ev) {
+    bumpIdle();
+    if (!textEdit) {
+      if (ev.key === "Escape" || ev.key === "Enter") closeSettings();
+      else if (ev.key === "ArrowRight" || ev.key === "ArrowLeft") { sTab = (sTab + (ev.key === "ArrowRight" ? 1 : TABS.length - 1)) % TABS.length; renderSettings(); }
+      return;
+    }
+    if (ev.key === "Escape") textEdit = null;
+    else if (ev.key === "Enter") return settingsAction({ dataset: { s: "ok" } });
+    else if (ev.key === "Backspace") { textEdit.value = textEdit.value.slice(0, -1); textEdit.results = null; }
+    else if (ev.key.length === 1) { textEdit.value += ev.key; textEdit.results = null; }
+    else return;
+    renderSettings();
+  }
+
   /* ---------------- night mode ----------------
      Between night.start and night.end the screen goes dark:
        "clock" = black screen with a dim clock, "dim" = everything dimmed, "off" = black.
@@ -1060,7 +1329,8 @@
   const minutesOf = (hhmm) => { const [h, m] = hhmm.split(":").map(Number); return h * 60 + m; };
   function isNightTime() {
     const N = C.night;
-    if (params.get("night")) return true;
+    if (nightPreview) return true;
+    if (params.get("night")) return params.get("night") !== "0";   // preview hook: #night=1 / #night=0
     if (!N || !N.enabled) return false;
     const d = new Date(), now = d.getHours() * 60 + d.getMinutes();
     const s = minutesOf(N.start), e = minutesOf(N.end);
@@ -1082,6 +1352,7 @@
   // Returns true if the tap was used to wake the screen.
   function wakeIfNight() {
     if (!nightActive()) return false;
+    if (nightPreview) { nightPreview = false; applyNight(); return true; }
     wakeUntil = Date.now() + C.night.wakeMinutes * 60000;
     applyNight();
     toast(`Awake for ${C.night.wakeMinutes} min`);
@@ -1102,6 +1373,15 @@
     setInterval(() => { if (ge.items) loadPrices(); else loadMapping(); }, C.ticker.refreshMinutes * 60000);
     setInterval(loadMapping, 24 * 3600000);   // new items appear in the GE occasionally
     if (params.get("watch")) setTimeout(openWatch, 3000);
+    if (params.get("settings")) {           // preview hook: #settings=1&tab=2, or &field=city&q=paris
+      sTab = Number(params.get("tab") || 0);
+      openSettings();
+      const f = SETTINGS.find((s) => s.path && s.path === params.get("field"));
+      if (f) {
+        textEdit = { spec: f, value: params.get("q") ?? (sGet(f) || ""), shift: false, results: null };
+        if (f.type === "city" && params.get("q")) searchPlaces(); else renderSettings();
+      }
+    }
     loadWeather();
     setInterval(loadWeather, C.weatherRefreshMinutes * 60000);
 

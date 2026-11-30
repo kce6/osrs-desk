@@ -1,4 +1,6 @@
 // Everything you might want to change lives here.
+// These are the defaults: most of them can also be changed on the screen
+// (press and hold → ⚙ Settings), and those changes win until reset there.
 window.CONFIG = {
   player: "Sir Greeks",
 
