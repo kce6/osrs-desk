@@ -160,8 +160,22 @@ systemctl --user restart osrs-desk
 
 The key is checked and saved to `secrets.json` (gitignored, never served by
 `server.py`), and `server.py` fetches and refreshes the access token itself.
-The character is `wow` in `config.js` (or ⚙ Settings → Player):
-`character`, `region`, `flavor` and, for retail/Classic, `realm`.
+The characters are `wow` in `config.js` (or ⚙ Settings → Player):
+`characters` (a list), `show`, `region`, `flavor` and, for retail/Classic, `realm`.
+
+**Several characters.** Add them under ⚙ Settings → Player → WoW characters
+(+ Add character, ✕ to remove). "WoW shows" picks which one the WoW pages use:
+
+| WoW shows | The WoW pages show |
+|---|---|
+| Last played (default) | Whichever listed character Blizzard saw most recently (last login, or the Armory's last update). Switches by itself within about half an hour of Blizzard noticing he changed character (the display checks every 15 min; Armory data is cached 15 min), with a short "Now showing …" note. |
+| Take turns | The next character at each WoW portrait page; its gear and stats pages follow. |
+| A name | Always that character. |
+
+Neither Blizzard's API nor the Armory says who is online right now, so "Last
+played" is the closest thing: it follows him a few minutes behind. Characters
+can't be listed from a BattleTag (that needs a Battle.net sign-in that expires
+daily), so each one is added by name.
 
 **WoW Forever** (`flavor: "forever"`) uses the `profile-forever-{region}`
 namespace with realm-less character paths (`/profile/wow/character/addy-daddie`:

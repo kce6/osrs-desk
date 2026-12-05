@@ -46,7 +46,8 @@ window.CONFIG = {
   // ---------------- World of Warcraft ----------------
   // Needs a free Blizzard API key on the Pi: run `python3 setup_wow_key.py` once.
   wow: {
-    character: "Addy Daddie",   // as shown in game (Forever names are first + last name)
+    characters: ["Addy Daddie"], // as shown in game (Forever names are first + last name)
+    show: "recent",             // "recent": whoever he played last; "turns": take turns; or one name to pin it
     region: "us",               // us, eu, kr, tw
     flavor: "forever",          // forever, retail, classic (Era), progression (Classic progression)
     realm: "",                  // retail/classic only, e.g. "area-52"; Forever has no realms

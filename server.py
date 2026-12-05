@@ -20,6 +20,7 @@ import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import threading
 import time
@@ -195,13 +196,28 @@ def wifi_networks(rescan="no"):
     return sorted(best.values(), key=lambda n: (not n["active"], -n["signal"]))[:20]
 
 
+def internet_reachable():
+    if os.environ.get("OSRS_NMCLI"):   # stand-in nmcli for tests: trust its state only
+        return False
+    for host, port in (("1.1.1.1", 443), ("8.8.8.8", 53)):
+        try:
+            socket.create_connection((host, port), timeout=3).close()
+            return True
+        except OSError:
+            pass
+    return False
+
+
 def wifi_status():
     if not NMCLI:
         return {"available": False}
     state = nm(["-t", "-f", "STATE", "general"]).stdout.strip()
     nets = wifi_networks()
     cur = next((n for n in nets if n["active"]), None)
-    return {"available": True, "state": state, "online": state == "connected",
+    # NetworkManager says "connected (local only)" when its own connectivity check is
+    # off or blocked, even with working internet: confirm before calling it offline.
+    online = state == "connected" or (state.startswith("connected") and internet_reachable())
+    return {"available": True, "state": state, "online": online,
             "ssid": cur["ssid"] if cur else None, "signal": cur["signal"] if cur else 0}
 
 

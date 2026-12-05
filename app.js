@@ -922,6 +922,7 @@
     const stage = $("scene");
     const old = stage.firstElementChild;
     if (old) { old.classList.add("out"); setTimeout(() => old.remove(), 500); }
+    if (sc.type === "wow" && !FORCED && C.wow.show === "turns") pickWowActive(true);   // next character's turn
     stage.insertAdjacentHTML("beforeend", sceneHtml(sc));
 
     const secs = INFO_SCENES[sc.type] || sc.type === "wowgear" || sc.type === "wowstats" ? C.statsSeconds : C.sceneSeconds;
@@ -1340,37 +1341,75 @@
   const QUALITY = { POOR: "#9d9d9d", COMMON: "#ffffff", UNCOMMON: "#1eff00", RARE: "#0070dd", EPIC: "#a335ee",
     LEGENDARY: "#ff8000", ARTIFACT: "#e6cc80", HEIRLOOM: "#00ccff" };
   const FLAVOR_NAME = { forever: "WoW Forever", retail: "World of Warcraft", classic: "WoW Classic", progression: "WoW Classic" };
-  const wowSlug = () => C.wow.character.trim().toLowerCase().replace(/\s+/g, "-");
-  const wowState = { profile: null, media: null, gear: null, stats: null, pvp: null, prof: null, error: null, at: 0 };
-  const wowReady = () => !!(C.wow && C.wow.character && wowState.profile);
+  // Several characters: each has its own state; the pages show the "active" one,
+  // chosen by C.wow.show: "recent" (last played), "turns" (rotate), or a pinned name.
+  const wowSlug = (n) => n.trim().toLowerCase().replace(/\s+/g, "-");
+  const wowNames = () => {
+    const W = C.wow || {};
+    const list = Array.isArray(W.characters) ? W.characters : W.character ? [W.character] : [];
+    return list.map((n) => String(n).trim()).filter(Boolean);
+  };
+  const blankWow = () => ({ profile: null, media: null, gear: null, stats: null, pvp: null, prof: null, error: null, at: 0 });
+  const wowStates = {};
+  let wowState = blankWow(), wowActive = "";
+  const wowReady = () => !!wowState.profile;
+  const wowLoaded = () => wowNames().filter((n) => wowStates[wowSlug(n)] && wowStates[wowSlug(n)].profile);
 
-  async function wowGet(part = "") {
+  async function wowGet(name, part = "") {
     const W = C.wow;
-    const qs = new URLSearchParams({ region: W.region, flavor: W.flavor, name: wowSlug(), realm: W.realm || "", part });
+    const qs = new URLSearchParams({ region: W.region, flavor: W.flavor, name: wowSlug(name), realm: W.realm || "", part });
     const r = await fetch(`/api/wow/character?${qs}`);
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw Object.assign(new Error(j.error || `HTTP ${r.status}`), { status: r.status });
     return j;
   }
 
-  async function loadWow() {
-    if (!C.wow || !C.wow.character) return;
+  async function loadWowChar(name, i) {
+    const st = wowStates[wowSlug(name)] || (wowStates[wowSlug(name)] = blankWow());
     if (LOCAL_FILE) {
-      if (window.SAMPLE_WOW) Object.assign(wowState, window.SAMPLE_WOW, { at: Date.now() });
-    } else {
-      try {
-        wowState.profile = await wowGet();
-        wowState.error = null;
-        const parts = { media: "/character-media", gear: "/equipment", stats: "/achievements/statistics",
-          pvp: "/pvp-summary", prof: "/professions" };
-        await Promise.all(Object.entries(parts).map(async ([k, p]) => {
-          try { wowState[k] = await wowGet(p); } catch (e) { /* keep the last copy; media lags for new characters */ }
-        }));
-        wowState.at = Date.now();
-      } catch (e) {
-        wowState.error = e.status === 503 ? "nokey" : e.status === 404 ? "notfound" : "down";
-        if (wowState.error !== "down") console.warn("WoW:", e.message);
-      }
+      if (window.SAMPLE_WOW && i === 0) Object.assign(st, window.SAMPLE_WOW, { at: Date.now() });
+      return;
+    }
+    try {
+      st.profile = await wowGet(name);
+      st.error = null;
+      const parts = { media: "/character-media", gear: "/equipment", stats: "/achievements/statistics",
+        pvp: "/pvp-summary", prof: "/professions" };
+      await Promise.all(Object.entries(parts).map(async ([k, p]) => {
+        try { st[k] = await wowGet(name, p); } catch (e) { /* keep the last copy; media lags for new characters */ }
+      }));
+      st.at = Date.now();
+    } catch (e) {
+      st.error = e.status === 503 ? "nokey" : e.status === 404 ? "notfound" : "down";
+      if (st.error !== "down") console.warn("WoW:", name, e.message);
+    }
+  }
+
+  async function loadWow() {
+    const names = wowNames();
+    if (!C.wow || !names.length) return;
+    for (let i = 0; i < names.length; i++) await loadWowChar(names[i], i);   // one at a time: go easy on Blizzard
+    pickWowActive();
+  }
+
+  const lastPlayed = (n) => { const p = (wowStates[wowSlug(n)] || {}).profile; return (p && p.last_login_timestamp) || 0; };
+
+  // Choose which character the WoW pages show. `advance` moves "turns" mode on to the next one.
+  function pickWowActive(advance = false) {
+    const names = wowNames(), ready = wowLoaded(), show = C.wow.show || "recent";
+    const prev = wowActive;
+    let pick;
+    if (!ready.length) pick = names[0] || "";
+    else if (show !== "recent" && show !== "turns" && ready.some((n) => wowSlug(n) === wowSlug(show))) pick = show;
+    else if (show === "turns") {
+      const at = ready.findIndex((n) => wowSlug(n) === wowSlug(prev || ""));
+      pick = at < 0 ? ready[0] : advance ? ready[(at + 1) % ready.length] : ready[at];
+    } else pick = ready.reduce((a, b) => (lastPlayed(b) > lastPlayed(a) ? b : a));
+    wowActive = pick;
+    wowState = (pick && wowStates[wowSlug(pick)]) || blankWow();
+    if (prev && pick && wowSlug(prev) !== wowSlug(pick) && show === "recent" && wowReady()) {
+      queue = [];
+      toast(`Now showing ${wowChar().name}, played most recently`);
     }
     updateWidgets();
     updatePill();
@@ -1381,7 +1420,7 @@
     const p = wowState.profile;
     if (!p) return null;
     const nm = (x) => (x && (x.name || x)) || "";
-    const first = p.name || C.wow.character;
+    const first = p.name || wowActive;
     const name = p.surname && !first.includes(p.surname) ? `${first} ${p.surname}` : first;
     const assets = {};
     for (const a of (wowState.media && wowState.media.assets) || []) assets[a.key] = a.value;
@@ -1714,7 +1753,7 @@
      weather place and units reload the page when the menu closes.
   */
   const TABS = ["Display", "Pages", "Night", "Player", "Sports", "Wi-Fi"];
-  const RELOAD = new Set(["player", "clan", "city", "lat", "lon", "units", "wow.character", "wow.region"]);
+  const RELOAD = new Set(["player", "clan", "city", "lat", "lon", "units", "wow.characters", "wow.region"]);
   const pad2 = (n) => String(n).padStart(2, "0");
   const fmtTime = (v) => {
     const [h, m] = v.split(":").map(Number);
@@ -1745,7 +1784,10 @@
     { tab: 2, label: "Preview", type: "run", text: "Show night screen", run: () => { closeSettings(); previewNight(); } },
 
     { tab: 3, label: "OSRS player", path: "player", type: "text", hint: "RuneScape name, as on the hiscores" },
-    { tab: 3, label: "WoW character", path: "wow.character", type: "text", hint: "As shown in game. WoW Forever names are first and last name." },
+    { tab: 3, label: "WoW characters", path: "wow.characters", type: "chars", hint: "As shown in game. WoW Forever names are first and last name." },
+    { tab: 3, label: "WoW shows", path: "wow.show", type: "choice",
+      options: () => [["recent", "Last played"], ["turns", "Take turns"], ...wowNames().map((n) => [n, n])],
+      after: () => { pickWowActive(); queue = []; } },
     { tab: 3, label: "WoW region", path: "wow.region", type: "choice", options: [["us", "US/NA"], ["eu", "EU"], ["kr", "KR"], ["tw", "TW"]] },
     { tab: 3, label: "Clan", path: "clan", type: "text", empty: "Biggest group", hint: "Part of the Wise Old Man group name. Empty = biggest group he's in." },
     { tab: 3, label: "Weather", path: "city", type: "city", hint: "Type a town, then Search and pick one" },
@@ -1809,6 +1851,13 @@
           const name = (st && st.name) || `${(LEAGUES[t.league] || [, t.league])[1]} #${t.id}`;
           return `<span class="chip">${logoImg(st && st.logo, "sp-mini")}${name}<button data-s="tremove" data-n="${n}" data-o="${o}">✕</button></span>`;
         }).join("") + `<button data-s="tadd" data-n="${n}">+ Add team</button>`;
+      case "chars":
+        return (v || []).map((name, o) => {
+          const st = wowStates[wowSlug(name)] || {};
+          const p = st.profile;
+          const note = p ? ` <span class="dim">Lv ${p.level}</span>` : st.error === "notfound" ? ` <span class="dim">not found</span>` : "";
+          return `<span class="chip">${esc(name)}${note}<button data-s="cremove" data-n="${n}" data-o="${o}">✕</button></span>`;
+        }).join("") + `<button data-s="cadd" data-n="${n}">+ Add character</button>`;
     }
     return "";
   }
@@ -1882,7 +1931,7 @@
         <div class="st-tabs">${TABS.map((t, i) => `<button class="${i === sTab ? "on" : ""}" data-s="tab" data-i="${i}">${t}</button>`).join("")}</div>
         <div class="st-rows">
           ${SETTINGS.map((s, n) => s.tab !== sTab ? "" :
-            `<div class="st-row${s.type === "teams" ? " st-col" : ""}"><span class="st-label">${s.label}</span><div class="st-ctl">${controlHtml(s, n)}</div></div>`).join("")}
+            `<div class="st-row${s.type === "teams" || s.type === "chars" ? " st-col" : ""}"><span class="st-label">${s.label}</span><div class="st-ctl">${controlHtml(s, n)}</div></div>`).join("")}
         </div>
         <div class="st-foot">
           <span class="dim">${needReload ? "Player / weather changes apply when you tap Done." : "Changes are saved on this screen and apply right away."}</span>
@@ -1966,6 +2015,11 @@
         }
         case "ok":
           if (t.spec.type === "city") { searchPlaces(); return; }
+          if (t.spec.type === "chars") {
+            const name = t.value.trim().replace(/\s+/g, " "), cur = sGet(t.spec) || [];
+            if (name && !cur.some((x) => wowSlug(x) === wowSlug(name))) sSet(t.spec, [...cur, name]);
+            textEdit = null; break;
+          }
           sSet(t.spec, t.value.trim()); textEdit = null; break;
         case "pick": {
           const p = t.results[Number(btn.dataset.o)];
@@ -2003,6 +2057,13 @@
       case "run": return s.run();
       case "wifi": return openWifiPicker();
       case "tremove": sSet(s, sGet(s).filter((_, i) => i !== Number(btn.dataset.o))); break;
+      case "cremove": {
+        const gone = sGet(s)[Number(btn.dataset.o)];
+        sSet(s, sGet(s).filter((_, i) => i !== Number(btn.dataset.o)));
+        if (wowSlug(C.wow.show || "") === wowSlug(gone)) sSet(SETTINGS.find((x) => x.path === "wow.show"), "recent");
+        break;
+      }
+      case "cadd": textEdit = { spec: s, value: "", shift: false, results: null }; break;
       case "tadd":
         textEdit = { spec: s, value: "", shift: false, results: null, league: "nfl", teams: null };
         loadPickerTeams();
