@@ -171,6 +171,13 @@ character appears in the API from level 10, after logging out, and the
 portrait render can take some hours to show up (the page shows a placeholder
 until then). Statistics Blizzard hasn't counted yet are simply missing.
 
+Some Forever characters (Addy Daddie among them, Dec 2026) get a 404 from the
+developer API even though the public WoW Armory shows them. For those,
+server.py falls back to the Armory character page, which embeds the profile
+as data: level, class, race, guild, portrait, gear, professions and
+honorable kills (no statistics). That page is not an API, so if Blizzard
+changes it the fallback stops and the "not found yet" message comes back.
+
 ### Sports
 
 Scores come from ESPN's public site API (`site.api.espn.com`, no key). It is

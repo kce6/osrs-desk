@@ -91,6 +91,64 @@ def wow_token():
         _wow_token.update(value=tok["access_token"], expires=time.time() + int(tok.get("expires_in", 3600)))
     return tok["access_token"]
 
+# Armory fallback (WoW Forever): Blizzard's developer API returns 404 for some characters
+# (about 1 in 8 of one guild's members in Dec 2026) that the public Armory page shows.
+# That page embeds the profile as `var characterProfileInitialState = {...}`. Unofficial:
+# if Blizzard changes the page, this quietly stops working and the 404 stands.
+ARMORY_TTL = 900
+_armory_cache = {}
+GEAR_ORDER = ["HEAD", "NECK", "SHOULDER", "BACK", "CHEST", "SHIRT", "TABARD", "WRIST", "HANDS", "WAIST",
+              "LEGS", "FEET", "FINGER_1", "FINGER_2", "TRINKET_1", "TRINKET_2", "MAIN_HAND", "OFF_HAND", "RANGED"]
+
+
+def armory_character(region, name):
+    url = f"https://worldofwarcraft.blizzard.com/en-us/forever/{region}/armory/character/{urllib.parse.quote(name)}"
+    with _lock:
+        hit = _armory_cache.get(url)
+    if hit and time.time() - hit[0] < ARMORY_TTL:
+        return hit[1]
+    marker = "var characterProfileInitialState = "
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "text/html"})
+        with urllib.request.urlopen(req, timeout=20) as r:
+            html = r.read().decode("utf-8", "replace")
+        state, _ = json.JSONDecoder().raw_decode(html, html.index(marker) + len(marker))
+        c = state["character"]
+        if not isinstance(c, dict) or not c.get("level"):
+            raise ValueError("no character")
+    except Exception:
+        return hit[1] if hit else None
+    with _lock:
+        _armory_cache[url] = (time.time(), c)
+    return c
+
+
+def armory_part(c, part):
+    """The Armory's character data, reshaped like the developer API's response for `part`."""
+    named = lambda k: {"name": c[k].get("name", "")} if isinstance(c.get(k), dict) else None
+    if part == "":
+        return {"name": c.get("name"), "surname": c.get("surname"), "level": c.get("level"),
+                "character_class": named("class"), "race": named("race"), "faction": named("faction"),
+                "guild": named("guild"), "last_login_timestamp": (c.get("lastUpdatedTimestamp") or {}).get("epoch"),
+                "source": "armory"}
+    if part == "/character-media":
+        media = c.get("media") or {}
+        return {"assets": [{"key": k, "value": v["url"]} for k, v in media.items() if isinstance(v, dict) and v.get("url")]}
+    if part == "/equipment":
+        items = [i for i in (c.get("gear") or {}).values() if isinstance(i, dict) and i.get("name")]
+        rank = lambda i: GEAR_ORDER.index(i["slot"]["type"]) if (i.get("slot") or {}).get("type") in GEAR_ORDER else 99
+        return {"equipped_items": sorted(items, key=rank)}
+    if part == "/pvp-summary":
+        return {"honorable_kills": ((c.get("pvp") or {}).get("honorableKills") or {}).get("value", 0)}
+    if part == "/professions":
+        profs = c.get("professions") or {}
+        conv = lambda ps: [{"profession": {"name": p.get("name")},
+                            "tiers": [{"skill_points": t.get("skillPoints", 0), "max_skill_points": t.get("maxSkillPoints", 0)}
+                                      for t in p.get("tiers") or []]} for p in ps or [] if isinstance(p, dict)]
+        return {"primaries": conv(profs.get("primaries")), "secondaries": conv(profs.get("secondaries"))}
+    return None   # statistics, reputations, ... aren't on the Armory page: the 404 stands
+
+
 # Wi-Fi through NetworkManager. OSRS_NMCLI can point at a stand-in for testing.
 NMCLI = os.environ.get("OSRS_NMCLI") or shutil.which("nmcli")
 LOCAL_ORIGINS = {None, f"http://localhost:{PORT}", f"http://127.0.0.1:{PORT}"}
@@ -332,6 +390,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     _wow_token["value"] = None   # token expired early: fetch a new one next time
             if hit:
                 return self.send_bytes(hit[1], "application/json")
+            # The developer API skips some Forever characters that the public Armory shows.
+            if e.code == 404 and flavor == "forever":
+                c = armory_character(region, name)
+                body = armory_part(c, part) if c else None
+                if body is not None:
+                    return self.send_json(body)
             # 404: not found yet (Blizzard lists characters from level 10, after they log out)
             return self.send_json({"error": f"Blizzard said {e.code}"}, 404 if e.code == 404 else 502)
         except Exception:

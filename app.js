@@ -1487,10 +1487,9 @@
     return `
       <div class="view info-view game-wow" style="--accent:${c.color}">
         <h2>${esc(c.name)}'s adventures <span class="sub">Level ${c.level} ${esc(c.cls)}${c.lastLogin ? ` · last played ${ago(c.lastLogin)}` : ""}</span></h2>
-        <div class="notables wow-stats">
-          ${stats.map((s) => `<div class="note"><div class="v">${s.kind === "gold" ? goldStr(s.v) : fmt(s.v)}</div><div class="k">${s.label}</div></div>`).join("")
-            || `<div class="dim">No statistics yet</div>`}
-        </div>
+        ${stats.length ? `<div class="notables wow-stats">
+          ${stats.map((s) => `<div class="note"><div class="v">${s.kind === "gold" ? goldStr(s.v) : fmt(s.v)}</div><div class="k">${s.label}</div></div>`).join("")}
+        </div>` : profs.length ? "" : `<div class="dim">No statistics yet</div>`}
         ${profs.length ? `<h3>Professions</h3><div class="wow-profs">${profs.map((p) => `
           <div class="pf"><span class="nm">${esc(p.name)}</span>
             <div class="pbar"><div class="fill" style="width:${Math.min(100, (p.pts / p.max) * 100).toFixed(1)}%"></div></div>
