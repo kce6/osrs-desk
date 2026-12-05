@@ -38,6 +38,22 @@ window.CONFIG = {
     secondsPerItem: 6,        // scroll speed
   },
 
+  // ---------------- Games ----------------
+  // "both" mixes OSRS and WoW pages; "osrs" or "wow" shows one game.
+  // Also switchable on the screen (the pill on the big panel, or ⚙ Settings).
+  games: "both",
+
+  // ---------------- World of Warcraft ----------------
+  // Needs a free Blizzard API key on the Pi: run `python3 setup_wow_key.py` once.
+  wow: {
+    character: "Addy Daddie",   // as shown in game (Forever names are first + last name)
+    region: "us",               // us, eu, kr, tw
+    flavor: "forever",          // forever, retail, classic (Era), progression (Classic progression)
+    realm: "",                  // retail/classic only, e.g. "area-52"; Forever has no realms
+    maxLevel: 60,
+    refreshMinutes: 15,
+  },
+
   // ---------------- Sports ----------------
   // Favourite teams: live scores, last result and upcoming games (from ESPN).
   // Easiest to change on the screen (⚙ Settings → Sports). Here, `league` is one of
@@ -72,7 +88,8 @@ window.CONFIG = {
   // `areas` names the slots; `slots` puts a widget in each one.
   // Widgets: stage (animations + info pages), clock, weather, xp, fav,
   //          event (clan event countdown), resets (daily/weekly reset),
-//          ticker (GE prices; best in a wide, short slot), sports (team scores).
+//          ticker (GE prices; best in a wide, short slot), sports (team scores),
+  //          wow (WoW character; in single-game mode it shows that game's resets).
   // On the screen: press and hold, tap a block, then "Change block" to pick its widget.
   layout: "classic",          // layout used until one is picked on the screen
   layouts: {
@@ -81,28 +98,28 @@ window.CONFIG = {
       columns: "392px 1fr",
       rows: "190px 108px 1fr 92px 56px",
       areas: ["a s", "b s", "c s", "d s", "t t"],
-      slots: { a: "clock", b: "weather", c: "xp", d: "fav", s: "stage", t: "ticker" },
+      slots: { a: "clock", b: "weather", c: "xp", d: "wow", s: "stage", t: "ticker" },
     },
     mirrored: {
       name: "Mirrored",
       columns: "1fr 392px",
       rows: "190px 108px 1fr 92px 56px",
       areas: ["s a", "s b", "s c", "s d", "t t"],
-      slots: { a: "clock", b: "weather", c: "xp", d: "fav", s: "stage", t: "ticker" },
+      slots: { a: "clock", b: "weather", c: "xp", d: "wow", s: "stage", t: "ticker" },
     },
     cinema: {
       name: "Cinema",
       columns: "1fr 1fr 1fr 1fr",
       rows: "150px 1fr 56px",
       areas: ["a b c d", "s s s s", "t t t t"],
-      slots: { a: "clock", b: "weather", c: "xp", d: "event", s: "stage", t: "ticker" },
+      slots: { a: "clock", b: "weather", c: "xp", d: "wow", s: "stage", t: "ticker" },
     },
     dashboard: {
       name: "Dashboard",
       columns: "300px 1fr 300px",
       rows: "1fr 1fr 1fr 56px",
       areas: ["a s d", "b s e", "c s f", "t t t"],
-      slots: { a: "clock", b: "weather", c: "sports", d: "xp", e: "fav", f: "event", s: "stage", t: "ticker" },
+      slots: { a: "clock", b: "weather", c: "sports", d: "xp", e: "wow", f: "event", s: "stage", t: "ticker" },
     },
   },
 };

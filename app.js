@@ -192,6 +192,19 @@
     return d ? `${d}d ${h}h` : h ? `${h}h ${mm}m` : `${mm}m`;
   };
 
+  function osrsResetsHtml() {
+    // OSRS daily reset is 00:00 UTC; weekly reset is Wednesday 00:00 UTC.
+    const now = new Date();
+    const day = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1);
+    const toWed = (3 - now.getUTCDay() + 7) % 7 || 7;
+    const week = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + toWed);
+    return `
+      <div class="w-resets game-osrs">
+        <div class="r"><span class="k">OSRS daily reset</span><span class="v">${countdown(day - now)}</span></div>
+        <div class="r"><span class="k">OSRS weekly reset</span><span class="v">${countdown(week - now)}</span></div>
+      </div>`;
+  }
+
   const WIDGETS = {
     clock: {
       title: "Clock", tick: true,
@@ -228,8 +241,9 @@
     },
 
     xp: {
-      title: "Total XP",
+      title: "Player",
       html() {
+        if (gameMode() === "wow") return wowCardHtml();   // WoW-only mode: the WoW character instead
         if (!hs) return `<div class="w-xp"><div class="label">Waiting for hiscores…</div></div>`;
         const overall = skill("Overall");
         const mins = Math.floor((Date.now() - lastOk) / 60000);
@@ -237,7 +251,7 @@
         const updated = LOCAL_FILE ? "Preview data (28 Nov)" :
           mins < 1 ? "Updated just now" : `Updated ${mins} min ago${stale ? " — hiscores unreachable" : ""}`;
         return `
-          <div class="w-xp">
+          <div class="w-xp game-osrs">
             <div class="xp-head">
               ${img("Max cape.png", "xp-icon")}
               <div><div class="player">${C.player}</div><div class="label">Total experience</div></div>
@@ -255,10 +269,11 @@
     fav: {
       title: "Most killed boss",
       html() {
+        if (gameMode() === "wow") return wowCompactHtml();
         const fav = hs && bossList()[0];
         if (!fav) return "";
         return `
-          <div class="w-fav">
+          <div class="w-fav game-osrs">
             ${img(bossIcon(fav.name))}
             <div class="nm"><span class="k">Most killed boss</span>${SHORT[fav.name] || fav.name}</div>
             <span class="kc">${fmt(fav.kc)} kc</span>
@@ -286,18 +301,7 @@
 
     resets: {
       title: "Resets", tick: true,
-      html() {
-        // OSRS daily reset is 00:00 UTC; weekly reset is Wednesday 00:00 UTC.
-        const now = new Date();
-        const day = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1);
-        const toWed = (3 - now.getUTCDay() + 7) % 7 || 7;
-        const week = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + toWed);
-        return `
-          <div class="w-resets">
-            <div class="r"><span class="k">Daily reset</span><span class="v">${countdown(day - now)}</span></div>
-            <div class="r"><span class="k">Weekly reset</span><span class="v">${countdown(week - now)}</span></div>
-          </div>`;
-      },
+      html: () => (gameMode() === "wow" ? wowResetsHtml() : osrsResetsHtml()),
     },
 
     stage: { title: "Animations" },   // the rotating scenes; see buildStage()
@@ -335,7 +339,8 @@
   function buildStage() {
     stageEl = document.createElement("div");
     stageEl.className = "stage-fit";
-    stageEl.innerHTML = `<div class="stage-inner"><div id="scene" class="scene"></div><div class="timer"><div id="timer-bar" class="timer-bar"></div></div></div>`;
+    stageEl.innerHTML = `<div class="stage-inner"><div id="scene" class="scene"></div><div class="timer"><div id="timer-bar" class="timer-bar"></div></div></div>
+      <button class="game-pill" hidden></button>`;   // tap: OSRS + WoW → OSRS → WoW
   }
 
   // Scenes are designed at 830x754. Scale them to fit the stage's slot, and let
@@ -504,6 +509,7 @@
       if (Math.hypot(dx, dy) > 15) return;
       if (editing) return editTap(target);
       if (target.closest("#netbar")) openWifiSetup();
+      else if (target.closest(".game-pill")) cycleGames();
       else if (target.closest('.slot[data-widget="stage"]')) nextNow();
       else if (target.closest('.slot[data-widget="ticker"]')) openWatch();
     });
@@ -526,9 +532,10 @@
     const h = skill(s.name) || { level: 99, xp: 0, rank: -1 };
     const pct = Math.min(100, (h.xp / 200e6) * 100);
     return `
-      <div class="view skill-view" style="--glow:${s.glow}55; --accent:${s.glow}">
+      <div class="view skill-view game-osrs" style="--glow:${s.glow}55; --accent:${s.glow}">
         <div class="plinth">${img(s.gif, "emote")}</div>
         <div class="skill-info">
+          <div class="game-tag">Old School RuneScape</div>
           <div class="skill-name">${img(s.icon)}${s.name}</div>
           <div class="big-level">${h.level}</div>
           <div class="stat-line"><span class="k">Experience</span>${fmt(h.xp)}</div>
@@ -544,9 +551,10 @@
   function maxScene() {
     const overall = skill("Overall");
     return `
-      <div class="view skill-view" style="--glow:#ffd21f55; --accent:#ffd21f">
+      <div class="view skill-view game-osrs" style="--glow:#ffd21f55; --accent:#ffd21f">
         <div class="plinth">${img("Max cape emote.gif", "emote")}</div>
         <div class="skill-info">
+          <div class="game-tag">Old School RuneScape</div>
           <div class="skill-name">${img("Stats icon.png")}${C.player}</div>
           <div class="big-level">99s</div>
           <div class="stat-line"><span class="k">Skills at 99</span>${SKILLS.filter((s) => (skill(s.name) || {}).level >= 99).length} / ${SKILLS.length}</div>
@@ -584,7 +592,7 @@
     ];
 
     return `
-      <div class="view stats-view">
+      <div class="view stats-view game-osrs">
         <div>
           <h2>Skills</h2>
           <div class="skills-tab">${skillsTab}</div>
@@ -612,36 +620,60 @@
     for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
     return a;
   }
+  // The play order depends on the game mode:
+  //   osrs: max cape, shuffled skillcape emotes, an info page every N
+  //   both: the same, with a WoW page after every 3rd emote
+  //   wow:  the WoW pages, with the game-neutral info pages (sports) in between
   let queue = [];
   function peekScene() {
     if (!queue.length) {
-      const order = shuffle(SKILLS.slice());
-      queue.push({ type: "max" });
-      order.forEach((s, i) => {
-        queue.push({ type: "skill", skill: s });
-        if ((i + 1) % C.statsEvery === 0) queue.push({ type: "info" });
-      });
+      const mode = gameMode();
+      if (mode === "wow") {
+        queue.push({ type: "wow" }, { type: "wowgear" }, { type: "info" }, { type: "wow" }, { type: "wowstats" }, { type: "info" });
+      } else {
+        const order = shuffle(SKILLS.slice());
+        queue.push({ type: "max" });
+        order.forEach((s, i) => {
+          queue.push({ type: "skill", skill: s });
+          if (mode === "both" && (i + 1) % 3 === 0) queue.push({ type: "wowturn" });
+          if ((i + 1) % C.statsEvery === 0) queue.push({ type: "info" });
+        });
+      }
     }
     return queue[0];
   }
 
-  // Info pages take turns; pages that need Wise Old Man are skipped if it's unreachable.
-  let infoIdx = 0;
+  // Info pages take turns; pages that need Wise Old Man are skipped if it's unreachable,
+  // and OSRS pages are skipped in WoW-only mode.
+  let infoIdx = 0, wowIdx = 0;
+  const OSRS_PAGES = new Set(["stats", "gains", "pets", "clan"]);
   const available = (t) => t === "sports" ? Object.values(sports.teams).some((x) => x.name)
+    : OSRS_PAGES.has(t) && (!hs || gameMode() === "wow") ? false
     : (t === "gains" || t === "clan") ? !!(wom && (t === "gains" ? wom.week : wom.group)) : true;
-  function nextScene() {
+  const WOW_TURN = ["wow", "wowstats", "wow", "wowgear"];
+  function nextScene(depth = 0) {
     peekScene();
     const sc = queue.shift();
-    if (sc.type !== "info") return sc;
+    if (depth > 40) return wowReady() ? { type: "wow" } : { type: "max" };
+    if (sc.type === "wowturn") {
+      for (let k = 0; k < WOW_TURN.length; k++) {
+        const t = WOW_TURN[(wowIdx + k) % WOW_TURN.length];
+        if (wowSceneOk(t)) { wowIdx = (wowIdx + k + 1) % WOW_TURN.length; return { type: t }; }
+      }
+      return nextScene(depth + 1);
+    }
+    if (WOW_SCENES[sc.type]) return wowSceneOk(sc.type) ? sc : nextScene(depth + 1);
+    if (sc.type !== "info") return hs ? sc : nextScene(depth + 1);
     for (let k = 0; k < C.infoPages.length; k++) {
       const t = C.infoPages[(infoIdx + k) % C.infoPages.length];
       if (available(t)) { infoIdx = (infoIdx + k + 1) % C.infoPages.length; return { type: t }; }
     }
-    return { type: "stats" };
+    return nextScene(depth + 1);
   }
 
   const INFO_SCENES = { stats: () => statsScene(), gains: () => gainsScene(), pets: () => petsScene(), clan: () => clanScene() };
   function sceneHtml(sc) {
+    if (WOW_SCENES[sc.type]) return WOW_SCENES[sc.type]();
     if (INFO_SCENES[sc.type]) return INFO_SCENES[sc.type]();
     if (sc.type === "max") return maxScene();
     return skillScene(sc.skill);
@@ -747,7 +779,7 @@
       : `<div class="empty">Nothing this month yet</div>`;
 
     return `
-      <div class="view info-view">
+      <div class="view info-view game-osrs">
         <h2>Gains <span class="sub">tracked by Wise Old Man · last checked ${shortDate(wom.month.endsAt)}</span></h2>
         <div class="tiles five">
           <div class="note"><div class="v">${fmt(w.xp)}</div><div class="k">XP this week</div></div>
@@ -796,7 +828,7 @@
     const MAX = 2; // bar scale: full bar = 2x the drop rate
 
     return `
-      <div class="view info-view">
+      <div class="view info-view game-osrs">
         <h2>Pet odds <span class="sub">kill count vs. pet drop rate</span></h2>
         <div class="tiles three">
           <div class="note"><div class="v">${expected.toFixed(1)}</div><div class="k">Pets expected by now</div></div>
@@ -861,7 +893,7 @@
     }
 
     return `
-      <div class="view info-view">
+      <div class="view info-view game-osrs">
         <h2>${stripEmoji(g.name)} <span class="sub">${g.clanChat ? "Clan chat: " + g.clanChat + " · " : ""}${fmt(g.memberCount)} members</span></h2>
         <div class="tiles four">
           <div class="note"><div class="v small">${role}</div><div class="k">Clan rank</div></div>
@@ -882,6 +914,7 @@
   // Preload the next GIF so it starts instantly.
   function preload(sc) {
     if (sc && sc.type === "skill") new Image().src = wiki(sc.skill.gif);
+    if (sc && sc.type === "wow" && wowReady() && wowChar().render) new Image().src = wowChar().render;
   }
 
   let timer = null;
@@ -891,7 +924,8 @@
     if (old) { old.classList.add("out"); setTimeout(() => old.remove(), 500); }
     stage.insertAdjacentHTML("beforeend", sceneHtml(sc));
 
-    const secs = INFO_SCENES[sc.type] ? C.statsSeconds : C.sceneSeconds;
+    const secs = INFO_SCENES[sc.type] || sc.type === "wowgear" || sc.type === "wowstats" ? C.statsSeconds : C.sceneSeconds;
+    updatePill();
     const bar = $("timer-bar");
     bar.style.transition = "none";
     bar.style.width = "0";
@@ -906,6 +940,7 @@
   }
 
   function forcedScene() {
+    if (WOW_SCENES[FORCED] && wowReady()) return { type: FORCED };
     if (INFO_SCENES[FORCED] && available(FORCED)) return { type: FORCED };
     if (FORCED === "max") return { type: "max" };
     const s = SKILLS.find((k) => k.name.toLowerCase() === FORCED.toLowerCase());
@@ -1292,6 +1327,248 @@
     })).sort((a, b) => a.name.localeCompare(b.name)));
   }
 
+  /* ---------------- World of Warcraft (Blizzard API via server.py) ----------------
+     One character: profile, render, gear, statistics, PvP and professions.
+     server.py holds the API key and caches; without a key (or opened as a
+     file without sample data) the WoW pages and widgets just stay hidden.
+  */
+  const WOW_CLASS = {
+    Warrior: "#C69B6D", Paladin: "#F48CBA", Hunter: "#AAD372", Rogue: "#FFF468", Priest: "#FFFFFF",
+    Shaman: "#0070DD", Mage: "#3FC7EB", Warlock: "#8788EE", Druid: "#FF7C0A", "Death Knight": "#C41E3A",
+    Monk: "#00FF98", "Demon Hunter": "#A330C9", Evoker: "#33937F",
+  };
+  const QUALITY = { POOR: "#9d9d9d", COMMON: "#ffffff", UNCOMMON: "#1eff00", RARE: "#0070dd", EPIC: "#a335ee",
+    LEGENDARY: "#ff8000", ARTIFACT: "#e6cc80", HEIRLOOM: "#00ccff" };
+  const FLAVOR_NAME = { forever: "WoW Forever", retail: "World of Warcraft", classic: "WoW Classic", progression: "WoW Classic" };
+  const wowSlug = () => C.wow.character.trim().toLowerCase().replace(/\s+/g, "-");
+  const wowState = { profile: null, media: null, gear: null, stats: null, pvp: null, prof: null, error: null, at: 0 };
+  const wowReady = () => !!(C.wow && C.wow.character && wowState.profile);
+
+  async function wowGet(part = "") {
+    const W = C.wow;
+    const qs = new URLSearchParams({ region: W.region, flavor: W.flavor, name: wowSlug(), realm: W.realm || "", part });
+    const r = await fetch(`/api/wow/character?${qs}`);
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw Object.assign(new Error(j.error || `HTTP ${r.status}`), { status: r.status });
+    return j;
+  }
+
+  async function loadWow() {
+    if (!C.wow || !C.wow.character) return;
+    if (LOCAL_FILE) {
+      if (window.SAMPLE_WOW) Object.assign(wowState, window.SAMPLE_WOW, { at: Date.now() });
+    } else {
+      try {
+        wowState.profile = await wowGet();
+        wowState.error = null;
+        const parts = { media: "/character-media", gear: "/equipment", stats: "/achievements/statistics",
+          pvp: "/pvp-summary", prof: "/professions" };
+        await Promise.all(Object.entries(parts).map(async ([k, p]) => {
+          try { wowState[k] = await wowGet(p); } catch (e) { /* keep the last copy; media lags for new characters */ }
+        }));
+        wowState.at = Date.now();
+      } catch (e) {
+        wowState.error = e.status === 503 ? "nokey" : e.status === 404 ? "notfound" : "down";
+        if (wowState.error !== "down") console.warn("WoW:", e.message);
+      }
+    }
+    updateWidgets();
+    updatePill();
+  }
+
+  // A flat, display-ready view of the character.
+  function wowChar() {
+    const p = wowState.profile;
+    if (!p) return null;
+    const nm = (x) => (x && (x.name || x)) || "";
+    const first = p.name || C.wow.character;
+    const name = p.surname && !first.includes(p.surname) ? `${first} ${p.surname}` : first;
+    const assets = {};
+    for (const a of (wowState.media && wowState.media.assets) || []) assets[a.key] = a.value;
+    const cls = nm(p.character_class);
+    return {
+      name, level: p.level, cls, race: nm(p.race), faction: nm(p.faction), guild: nm(p.guild),
+      color: WOW_CLASS[cls] || "#f8b700",
+      ilvl: p.equipped_item_level || p.average_item_level || 0,
+      ach: p.achievement_points || 0,
+      lastLogin: p.last_login_timestamp || 0,
+      render: assets["main-raw"] || assets.main || assets.inset || "",
+      avatar: assets.avatar || assets["avatar-sd"] || "",
+      hk: (wowState.pvp && wowState.pvp.honorable_kills) || 0,
+      max: C.wow.maxLevel || 60,
+    };
+  }
+  const ago = (ts) => {
+    if (!ts) return "";
+    const m = Math.round((Date.now() - ts) / 60000);
+    return m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`;
+  };
+  const wowAvatar = (c, cls = "wow-av") => c.avatar
+    ? `<img class="${cls}" src="${esc(c.avatar)}" alt="" onerror="this.style.visibility='hidden'">`
+    : `<span class="${cls} wow-av-letter" style="--accent:${c.color}">${esc(c.cls.charAt(0) || "?")}</span>`;
+
+  // Statistics worth showing, matched by name (Blizzard omits counters that are still 0).
+  const STAT_PICKS = [
+    [/^total deaths$/i, "Deaths"], [/^quests completed$/i, "Quests completed"],
+    [/^creatures killed$|^total kills$/i, "Creatures killed"], [/^most gold ever owned$|^total gold acquired$/i, "Gold", "gold"],
+    [/^flight paths taken$/i, "Flight paths taken"], [/^hearthstones? used$|^hearthstone uses$/i, "Hearthstones used"],
+    [/^dungeons? entered$|instances entered/i, "Dungeons entered"], [/^deaths from falling$|^falling deaths$/i, "Deaths from falling"],
+    [/^epic items looted$|^rare items looted$/i, "Rare loot"], [/^beverages consumed$|^food eaten$/i, "Food & drink"],
+  ];
+  function wowStatList() {
+    const flat = [];
+    const walk = (cats) => (cats || []).forEach((c) => { (c.statistics || []).forEach((s) => flat.push(s)); walk(c.sub_categories); });
+    walk(wowState.stats && wowState.stats.categories);
+    const out = [];
+    for (const [re, label, kind] of STAT_PICKS) {
+      const s = flat.find((x) => re.test(x.name));
+      if (s && s.quantity > 0) out.push({ label, kind, v: s.quantity });
+    }
+    return out;
+  }
+  const goldStr = (copper) => `${fmt(Math.floor(copper / 10000))}g`;
+
+  function wowProfessions() {
+    const list = [...((wowState.prof && wowState.prof.primaries) || []), ...((wowState.prof && wowState.prof.secondaries) || [])];
+    return list.map((p) => {
+      const t = (p.tiers && p.tiers[p.tiers.length - 1]) || p;   // retail has tiers; classic doesn't
+      return { name: p.profession && p.profession.name, pts: t.skill_points || 0, max: t.max_skill_points || 0 };
+    }).filter((p) => p.name && p.max);
+  }
+
+  function wowHeroScene() {
+    const c = wowChar();
+    const pct = Math.min(100, (c.level / c.max) * 100);
+    return `
+      <div class="view skill-view wow-view game-wow" style="--glow:${c.color}44; --accent:${c.color}">
+        <div class="wow-render">${c.render ? `<img src="${esc(c.render)}" alt="" onerror="this.replaceWith(Object.assign(document.createElement('div'),{className:'wow-norender',textContent:'Portrait not rendered yet'}))">`
+          : `<div class="wow-norender">${wowAvatar(c, "wow-av big")}<span>Blizzard renders the portrait<br>a few hours after he logs out</span></div>`}</div>
+        <div class="skill-info">
+          <div class="game-tag">${FLAVOR_NAME[C.wow.flavor] || "World of Warcraft"}</div>
+          <div class="skill-name">${esc(c.name)}</div>
+          <div class="wow-sub"><span style="color:${c.color}">${esc(c.race)} ${esc(c.cls)}</span>${c.guild ? ` · &lt;${esc(c.guild)}&gt;` : ""}</div>
+          <div class="big-level">${c.level}</div>
+          <div class="bar200">
+            <div class="track"><div class="fill" style="width:${pct.toFixed(1)}%"></div></div>
+            <div class="cap"><span>Level ${c.level} of ${c.max}</span><span>${c.level >= c.max ? "Max level!" : `${c.max - c.level} to go`}</span></div>
+          </div>
+          ${c.ilvl ? `<div class="stat-line"><span class="k">Item level</span>${c.ilvl}</div>` : ""}
+          ${c.ach ? `<div class="stat-line"><span class="k">Achievement points</span>${fmt(c.ach)}</div>` : ""}
+          ${c.hk ? `<div class="stat-line"><span class="k">Honorable kills</span>${fmt(c.hk)}</div>` : ""}
+          ${c.lastLogin ? `<div class="stat-line"><span class="k">Last played</span>${ago(c.lastLogin)}</div>` : ""}
+        </div>
+      </div>`;
+  }
+
+  function wowGearScene() {
+    const c = wowChar();
+    const items = ((wowState.gear && wowState.gear.equipped_items) || []).filter((i) => !/TABARD|SHIRT/.test(i.slot && i.slot.type));
+    return `
+      <div class="view info-view game-wow" style="--accent:${c.color}">
+        <h2>${esc(c.name)}'s gear <span class="sub">${c.ilvl ? `item level ${c.ilvl} · ` : ""}${items.length} items equipped</span></h2>
+        <div class="wow-gear">
+          ${items.map((i) => `
+            <div class="gi" style="--q:${QUALITY[i.quality && i.quality.type] || "#fff"}">
+              <span class="sl">${esc((i.slot && i.slot.name) || "")}</span>
+              <span class="nm">${esc(i.name || "")}</span>
+              <span class="il">${i.level && i.level.value ? i.level.value : ""}</span>
+            </div>`).join("") || `<div class="dim">No gear data yet</div>`}
+        </div>
+      </div>`;
+  }
+
+  function wowStatsScene() {
+    const c = wowChar();
+    const stats = wowStatList().slice(0, 8);
+    const profs = wowProfessions().slice(0, 6);
+    return `
+      <div class="view info-view game-wow" style="--accent:${c.color}">
+        <h2>${esc(c.name)}'s adventures <span class="sub">Level ${c.level} ${esc(c.cls)}${c.lastLogin ? ` · last played ${ago(c.lastLogin)}` : ""}</span></h2>
+        <div class="notables wow-stats">
+          ${stats.map((s) => `<div class="note"><div class="v">${s.kind === "gold" ? goldStr(s.v) : fmt(s.v)}</div><div class="k">${s.label}</div></div>`).join("")
+            || `<div class="dim">No statistics yet</div>`}
+        </div>
+        ${profs.length ? `<h3>Professions</h3><div class="wow-profs">${profs.map((p) => `
+          <div class="pf"><span class="nm">${esc(p.name)}</span>
+            <div class="pbar"><div class="fill" style="width:${Math.min(100, (p.pts / p.max) * 100).toFixed(1)}%"></div></div>
+            <span class="pv">${p.pts} / ${p.max}</span></div>`).join("")}</div>` : ""}
+      </div>`;
+  }
+  const WOW_SCENES = { wow: wowHeroScene, wowgear: wowGearScene, wowstats: wowStatsScene };
+  const wowSceneOk = (t) => wowReady() && (t === "wow" || (t === "wowgear" ? !!(wowState.gear && wowState.gear.equipped_items) : wowStatList().length > 0 || wowProfessions().length > 0));
+
+  // Widgets: a compact character strip, plus game-aware versions used by other blocks.
+  function wowCompactHtml() {
+    const c = wowChar();
+    if (!c) return `<div class="w-wow"><div class="dim">${wowState.error === "nokey" ? "WoW: add a Blizzard API key" : wowState.error === "notfound" ? "WoW character not found yet" : "Loading WoW…"}</div></div>`;
+    return `
+      <div class="w-wow game-wow" style="--accent:${c.color}">
+        ${wowAvatar(c)}
+        <div class="nm"><span class="k">${FLAVOR_NAME[C.wow.flavor] || "WoW"}</span>${esc(c.name)}</div>
+        <span class="lv"><small>Lv</small>${c.level}</span>
+      </div>`;
+  }
+  function wowCardHtml() {
+    const c = wowChar();
+    const pct = Math.min(100, (c.level / c.max) * 100);
+    return `
+      <div class="w-xp game-wow" style="--accent:${c.color}">
+        <div class="xp-head">${wowAvatar(c)}
+          <div><div class="player">${esc(c.name)}</div><div class="label" style="color:${c.color}">${esc(c.race)} ${esc(c.cls)}</div></div>
+        </div>
+        <div class="total-xp">Level ${c.level}</div>
+        <div class="lvbar"><div style="width:${pct.toFixed(1)}%"></div></div>
+        <div class="xp-foot"><span class="dim">${c.level >= c.max ? "Max level" : `${c.max - c.level} levels to ${c.max}`}</span><span class="dim">${c.ilvl ? `ilvl ${c.ilvl}` : ""}</span></div>
+        <div class="updated">${LOCAL_FILE ? "Preview data" : c.lastLogin ? `Last played ${ago(c.lastLogin)}` : ""}</div>
+      </div>`;
+  }
+  function wowResetsHtml() {
+    // WoW resets (US/NA): daily 15:00 UTC, weekly Tuesday 15:00 UTC. EU: 07:00 UTC, Wednesday.
+    const eu = C.wow.region === "eu", hr = eu ? 7 : 15, wd = eu ? 3 : 2;
+    const now = new Date();
+    let day = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), hr);
+    if (day <= now) day += 86400000;
+    let week = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + ((wd - now.getUTCDay() + 7) % 7), hr);
+    if (week <= now) week += 7 * 86400000;
+    return `
+      <div class="w-resets game-wow">
+        <div class="r"><span class="k">WoW daily reset</span><span class="v">${countdown(day - now)}</span></div>
+        <div class="r"><span class="k">WoW weekly reset</span><span class="v">${countdown(week - now)}</span></div>
+      </div>`;
+  }
+
+  WIDGETS.wow = {
+    title: "WoW character", tick: true,
+    // In OSRS-only mode this block shows the OSRS resets instead; in WoW-only mode, the WoW resets.
+    html: () => { const g = gameMode(); return g === "osrs" ? osrsResetsHtml() : g === "wow" ? wowResetsHtml() : wowCompactHtml(); },
+  };
+
+  // Which game(s) to show right now: the setting, adjusted for what has data.
+  function gameMode() {
+    const osrsOk = !!hs, wowOk = wowReady();
+    const g = params.get("games") || C.games || "both";   // #games=wow is a preview hook
+    if (g === "both") return !wowOk ? "osrs" : !osrsOk ? "wow" : "both";
+    if (g === "wow") return wowOk ? "wow" : "osrs";
+    return !osrsOk && wowOk ? "wow" : "osrs";
+  }
+  const GAME_LABEL = { both: "OSRS + WoW", osrs: "OSRS", wow: "WoW" };
+  function updatePill() {
+    const p = document.querySelector(".game-pill");
+    if (!p) return;
+    p.hidden = !wowReady();
+    p.textContent = GAME_LABEL[params.get("games") || C.games || "both"];
+  }
+  function cycleGames() {
+    const order = ["both", "osrs", "wow"];
+    const next = order[(order.indexOf(C.games || "both") + 1) % order.length];
+    setPath(C, "games", next);
+    saveSettings();
+    queue = [];
+    updatePill();
+    toast(`Showing: ${GAME_LABEL[next]}`);
+    nextNow();
+  }
+
   /* ---------------- Wi-Fi setup ----------------
      server.py talks to NetworkManager (nmcli). If the Pi has no internet for two
      checks in a row (~35 s after boot), the Wi-Fi screen opens by itself: pick a
@@ -1435,7 +1712,7 @@
      weather place and units reload the page when the menu closes.
   */
   const TABS = ["Display", "Pages", "Night", "Player", "Sports", "Wi-Fi"];
-  const RELOAD = new Set(["player", "clan", "city", "lat", "lon", "units"]);
+  const RELOAD = new Set(["player", "clan", "city", "lat", "lon", "units", "wow.character", "wow.region"]);
   const pad2 = (n) => String(n).padStart(2, "0");
   const fmtTime = (v) => {
     const [h, m] = v.split(":").map(Number);
@@ -1444,6 +1721,8 @@
   const SETTINGS = [
     { tab: 0, label: "Layout", type: "choice", noPath: true,
       get: () => current, set: (v) => setLayout(v), options: () => layoutNames.map((n) => [n, C.layouts[n].name || n]) },
+    { tab: 0, label: "Games", path: "games", type: "choice", options: [["both", "OSRS + WoW"], ["osrs", "OSRS"], ["wow", "WoW"]],
+      after: () => { queue = []; updatePill(); nextNow(); } },
     { tab: 0, label: "Clock", path: "clock24", type: "choice", options: [[false, "12-hour"], [true, "24-hour"]] },
     { tab: 0, label: "Temperature", path: "units", type: "choice", options: [["fahrenheit", "°F"], ["celsius", "°C"]] },
     { tab: 0, label: "Ticker speed", path: "ticker.secondsPerItem", type: "step", min: 2, max: 20, step: 1, fmt: (v) => `${v} s per item` },
@@ -1463,7 +1742,9 @@
     { tab: 2, label: "Tap wakes it for", path: "night.wakeMinutes", type: "step", min: 1, max: 15, step: 1, fmt: (v) => `${v} min` },
     { tab: 2, label: "Preview", type: "run", text: "Show night screen", run: () => { closeSettings(); previewNight(); } },
 
-    { tab: 3, label: "Player", path: "player", type: "text", hint: "RuneScape name, as on the hiscores" },
+    { tab: 3, label: "OSRS player", path: "player", type: "text", hint: "RuneScape name, as on the hiscores" },
+    { tab: 3, label: "WoW character", path: "wow.character", type: "text", hint: "As shown in game. WoW Forever names are first and last name." },
+    { tab: 3, label: "WoW region", path: "wow.region", type: "choice", options: [["us", "US/NA"], ["eu", "EU"], ["kr", "KR"], ["tw", "TW"]] },
     { tab: 3, label: "Clan", path: "clan", type: "text", empty: "Biggest group", hint: "Part of the Wise Old Man group name. Empty = biggest group he's in." },
     { tab: 3, label: "Weather", path: "city", type: "city", hint: "Type a town, then Search and pick one" },
 
@@ -1829,15 +2110,17 @@
 
     womUpdate();
     setInterval(womUpdate, C.womUpdateHours * 3600000);
-    await Promise.all([loadHiscores(), loadWom()]);
+    await Promise.all([loadHiscores(), loadWom(), loadWow()]);
+    setInterval(loadWow, ((C.wow && C.wow.refreshMinutes) || 15) * 60000);
     setInterval(loadHiscores, C.hiscoreRefreshMinutes * 60000);
     setInterval(loadWom, C.womRefreshMinutes * 60000);
     setInterval(updateWidgets, 30000);   // "Updated N min ago"
 
     // Wait until the first hiscore load succeeds before starting the slideshow.
-    while (!hs) {
+    // Start the slideshow once either game has data (OSRS hiscores or the WoW character).
+    while (!hs && !wowReady()) {
       await new Promise((r) => setTimeout(r, 15000));
-      await loadHiscores();
+      await Promise.all([loadHiscores(), loadWow()]);
     }
     show(FORCED ? forcedScene() : nextScene());
   }

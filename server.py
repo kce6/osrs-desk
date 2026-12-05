@@ -7,11 +7,14 @@
   /api/prices/<ep>  -> OSRS Wiki real-time GE prices (mapping, latest, timeseries),
                        cached, with the descriptive User-Agent the wiki asks for
   /api/sports/...   -> ESPN scores/schedules for favourite teams (cached)
+  /api/wow/character -> a World of Warcraft character from Blizzard's API (token + cache;
+                       key in secrets.json, see setup_wow_key.py)
   /api/wifi/...     -> Wi-Fi status, scan and connect through NetworkManager (nmcli),
                        for the on-screen Wi-Fi setup
 
 Run:  python3 server.py      then open http://localhost:8080
 """
+import base64
 import http.server
 import json
 import os
@@ -45,6 +48,48 @@ SPORTS_PATH = re.compile(r"^([a-z]+)/([a-z0-9.\-]+)/teams(?:/(\d{1,6})(/schedule
 SPORTS_TTL = {"teams": 24 * 3600, "team": 30, "schedule": 30 * 60}
 SAFE_NAME = re.compile(r"^[\w .'()&+-]{1,120}\.(gif|png|jpg|jpeg|webp)$", re.I)
 TYPES = {"gif": "image/gif", "png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "webp": "image/webp"}
+
+# World of Warcraft character data from Blizzard's API. Needs a free client
+# ID/secret (develop.battle.net), saved by setup_wow_key.py into secrets.json
+# or given as BLIZZARD_CLIENT_ID / BLIZZARD_CLIENT_SECRET.
+SECRETS = os.path.join(ROOT, "secrets.json")
+WOW_REGIONS = ("us", "eu", "kr", "tw")
+# flavor -> profile namespace prefix, and whether character paths include the realm
+WOW_FLAVORS = {"forever": ("profile-forever", False), "retail": ("profile", True),
+               "classic": ("profile-classic1x", True), "progression": ("profile-classic", True)}
+WOW_PARTS = {"": 600, "/character-media": 6 * 3600, "/equipment": 1800, "/achievements/statistics": 3600,
+             "/pvp-summary": 3600, "/professions": 3600, "/reputations": 3600, "/collections/mounts": 6 * 3600,
+             "/achievements": 3600}
+WOW_SLUG = re.compile(r"^[^\W\d_](?:[^\W_]|[-'])*$", re.U)  # lowercase name slug, letters/hyphens/apostrophes
+_wow_token = {"value": None, "expires": 0}
+_wow_cache = {}
+
+
+def wow_credentials():
+    cid, secret = os.environ.get("BLIZZARD_CLIENT_ID"), os.environ.get("BLIZZARD_CLIENT_SECRET")
+    if not (cid and secret) and os.path.exists(SECRETS):
+        with open(SECRETS) as f:
+            s = json.load(f)
+        cid, secret = s.get("blizzard_client_id"), s.get("blizzard_client_secret")
+    return (cid, secret) if cid and secret else None
+
+
+def wow_token():
+    with _lock:
+        if _wow_token["value"] and time.time() < _wow_token["expires"] - 300:
+            return _wow_token["value"]
+    creds = wow_credentials()
+    if not creds:
+        return None
+    auth = base64.b64encode(f"{creds[0]}:{creds[1]}".encode()).decode()
+    req = urllib.request.Request("https://oauth.battle.net/token", data=b"grant_type=client_credentials",
+                                 headers={"Authorization": "Basic " + auth, "User-Agent": UA,
+                                          "Content-Type": "application/x-www-form-urlencoded"})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        tok = json.load(r)
+    with _lock:
+        _wow_token.update(value=tok["access_token"], expires=time.time() + int(tok.get("expires_in", 3600)))
+    return tok["access_token"]
 
 # Wi-Fi through NetworkManager. OSRS_NMCLI can point at a stand-in for testing.
 NMCLI = os.environ.get("OSRS_NMCLI") or shutil.which("nmcli")
@@ -155,6 +200,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self.prices(url.path[len("/api/prices/"):], urllib.parse.parse_qs(url.query))
         if url.path.startswith("/api/sports/"):
             return self.sports(url.path[len("/api/sports/"):])
+        if url.path == "/api/wow/character":
+            return self.wow_character(urllib.parse.parse_qs(url.query))
         if url.path in ("/api/wifi/status", "/api/wifi/scan"):
             if not NMCLI:
                 return self.send_json({"available": False, "networks": []})
@@ -164,7 +211,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 return self.send_json({"available": True, "networks": wifi_networks("yes")})
             except (OSError, subprocess.SubprocessError) as e:
                 return self.send_json({"available": False, "error": str(e)[:160]})
-        if url.path.startswith("/cache/") or url.path.endswith(".py"):
+        # Never serve the cache, code, the Blizzard key, or git internals as static files.
+        p = urllib.parse.unquote(url.path).lower()
+        if (p.startswith(("/cache/", "/.git")) or p.endswith(".py") or "secrets" in p
+                or ".." in p or "\\" in p):
             return self.send_error(404)
         return super().do_GET()
 
@@ -228,6 +278,53 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         kind = "schedule" if m.group(4) else "team" if m.group(3) else "teams"
         upstream = SPORTS_URL + path + ("?limit=1000" if kind == "teams" else "")
         return self.cached_json(upstream, SPORTS_TTL[kind])
+
+    def wow_character(self, qs):
+        """/api/wow/character?region=us&flavor=forever&name=addy-daddie[&realm=..][&part=/equipment]"""
+        q = lambda k, d="": qs.get(k, [d])[0]
+        region, flavor, name, realm, part = q("region", "us"), q("flavor", "forever"), q("name"), q("realm"), q("part")
+        if region not in WOW_REGIONS or flavor not in WOW_FLAVORS or part not in WOW_PARTS:
+            return self.send_json({"error": "bad parameters"}, 400)
+        if not WOW_SLUG.match(name) or len(name) > 40 or name != name.lower():
+            return self.send_json({"error": "bad character name"}, 400)
+        prefix, needs_realm = WOW_FLAVORS[flavor]
+        if needs_realm and not re.fullmatch(r"[a-z0-9-]{2,40}", realm):
+            return self.send_json({"error": "realm needed"}, 400)
+        path = f"/profile/wow/character/{urllib.parse.quote(realm) + '/' if needs_realm else ''}{urllib.parse.quote(name)}{part}"
+        upstream = f"https://{region}.api.blizzard.com{path}?namespace={prefix}-{region}&locale=en_US"
+        now = time.time()
+        with _lock:
+            hit = _wow_cache.get(upstream)
+        if hit and now - hit[0] < WOW_PARTS[part]:
+            return self.send_bytes(hit[1], "application/json")
+        try:
+            token = wow_token()
+        except Exception:
+            token = None
+            if hit:
+                return self.send_bytes(hit[1], "application/json")
+        if not token:
+            return self.send_json({"error": "no Blizzard API key (run setup_wow_key.py)"}, 503)
+        req = urllib.request.Request(upstream, headers={"Authorization": "Bearer " + token, "User-Agent": UA})
+        try:
+            with urllib.request.urlopen(req, timeout=20) as r:
+                body = r.read()
+            json.loads(body)
+            with _lock:
+                _wow_cache[upstream] = (now, body)
+            return self.send_bytes(body, "application/json")
+        except urllib.error.HTTPError as e:
+            if e.code == 401:
+                with _lock:
+                    _wow_token["value"] = None   # token expired early: fetch a new one next time
+            if hit:
+                return self.send_bytes(hit[1], "application/json")
+            # 404: not found yet (Blizzard lists characters from level 10, after they log out)
+            return self.send_json({"error": f"Blizzard said {e.code}"}, 404 if e.code == 404 else 502)
+        except Exception:
+            if hit:
+                return self.send_bytes(hit[1], "application/json")
+            return self.send_json({"error": "Blizzard unreachable"}, 502)
 
     def cached_json(self, upstream, ttl):
         now = time.time()

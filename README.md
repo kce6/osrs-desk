@@ -1,8 +1,10 @@
 # osrs-desk
 
-A Raspberry Pi desk display for an Old School RuneScape player: a clock, the
-local weather, live total XP from the hiscores, skillcape emote animations for
-every 99, and a boss kill-count page.
+A Raspberry Pi desk display for a gamer: a clock, the local weather, favourite
+sports teams, and two games side by side. **Old School RuneScape** (live
+hiscores, skillcape emote animations for every 99, boss kills, GE prices,
+clan events) and **World of Warcraft** (character, level, gear and
+statistics from Blizzard's API). Show both, or tap to focus on one.
 
 Built for a 1280×800 screen (Raspberry Pi 4 + 10.1" HDMI display), running
 full-screen in Chromium.
@@ -16,6 +18,7 @@ Chromium (kiosk)  ──►  server.py on localhost:8080
                          ├─ /wiki/<file>     → OSRS Wiki images, downloaded once and cached in ./cache
                          ├─ /api/prices/...  → OSRS Wiki real-time GE prices (cached)
                          ├─ /api/sports/...  → ESPN scores and schedules (cached)
+                         ├─ /api/wow/character → Blizzard WoW profile API (token + cache; key in secrets.json)
                          └─ /api/wifi/...    → Wi-Fi status / scan / connect via nmcli
 Straight from the browser (both allow cross-origin requests, no API key):
   Open-Meteo        → weather, and place search in the settings menu
@@ -27,11 +30,12 @@ standard-library server.
 
 | File | What it does |
 |---|---|
-| `config.js` | Player name, clan, weather location, units, clock format, timings, layout presets |
-| `app.js` | Data polling, widgets, layouts + touch input, scenes and rotation |
-| `style.css` | The OSRS-style interface |
-| `server.py` | Static files + hiscores proxy + wiki image cache |
-| `sample-data.js` | A hiscores snapshot used only when `index.html` is opened directly as a file |
+| `config.js` | Defaults: players, games, clan, weather, units, clock, timings, teams, layout presets |
+| `app.js` | Data polling, widgets, layouts + touch input, scenes and rotation, settings menu |
+| `style.css` | The interface: a neutral dark theme; each game's pages keep its own colours |
+| `server.py` | Static files + the API proxies and caches (hiscores, wiki images, prices, sports, WoW, Wi-Fi) |
+| `setup_wow_key.py` | Saves a Blizzard API client ID/secret to `secrets.json` (never committed) |
+| `sample-data.js` | Preview data used only when `index.html` is opened directly as a file (the WoW part is made up) |
 | `pi/` | systemd service and kiosk launcher for the Pi |
 
 ### Scenes
@@ -50,6 +54,11 @@ standard-library server.
     competition, and the clan boss-hours leaderboard.
   * **Sports:** each favourite team's record and standing, live score, last
     result and next two games with TV channel.
+* **WoW pages** (in "both" mode, one after every 3rd emote): the character's
+  portrait with level, progress to max level, item level, achievement points,
+  honorable kills and last played; **gear** coloured by item quality; and
+  **adventures** (statistics such as quests completed and deaths, plus
+  professions).
 * Pages that need Wise Old Man are skipped if it can't be reached.
 * The page asks Wise Old Man to re-check the hiscores every 6 hours, since it
   only updates a player when someone asks.
@@ -124,15 +133,53 @@ prices; the change is against the hourly average from 24 hours earlier.
 The default watchlist is `ticker.items` in `config.js`; edits made on the
 screen are saved in localStorage and take over from it.
 
+### Games: OSRS, WoW or both
+
+`games` in `config.js` (or ⚙ Settings → Display, or the pill in the top-right
+corner of the big panel: tap to cycle **OSRS + WoW → OSRS → WoW**):
+
+| Mode | Big panel | Blocks |
+|---|---|---|
+| OSRS + WoW | Skillcape emotes and OSRS info pages, with a WoW page after every 3rd emote | OSRS total XP, plus a WoW character strip |
+| OSRS | OSRS only | The WoW strip shows the OSRS daily/weekly resets |
+| WoW | WoW pages, with sports in between | The XP block becomes the WoW character card; the strip shows WoW resets |
+
+If a game has no data (no WoW key yet, hiscores down) the screen falls back to
+the other one, and the pill hides while there's only one game.
+
+### World of Warcraft
+
+Character data comes from Blizzard's official API, which needs a free client
+ID and secret: sign in at <https://develop.battle.net/access/clients>, create a
+client (any name, redirect URL `http://localhost`), then on the Pi run
+
+```sh
+cd ~/osrs-desk && python3 setup_wow_key.py    # paste the ID and secret (hidden)
+systemctl --user restart osrs-desk
+```
+
+The key is checked and saved to `secrets.json` (gitignored, never served by
+`server.py`), and `server.py` fetches and refreshes the access token itself.
+The character is `wow` in `config.js` (or ⚙ Settings → Player):
+`character`, `region`, `flavor` and, for retail/Classic, `realm`.
+
+**WoW Forever** (`flavor: "forever"`) uses the `profile-forever-{region}`
+namespace with realm-less character paths (`/profile/wow/character/addy-daddie`:
+first and last name, lowercase, hyphenated). Blizzard hasn't documented Forever
+in its API docs yet; this follows what the community has found works. A
+character appears in the API from level 10, after logging out, and the
+portrait render can take some hours to show up (the page shows a placeholder
+until then). Statistics Blizzard hasn't counted yet are simply missing.
+
 ### Sports
 
 Scores come from ESPN's public site API (`site.api.espn.com`, no key). It is
 not an official, documented API, so it could change without notice; all of it
 lives in the "sports" section of `app.js`. Each team's schedule is fetched every
 15 minutes and its team page (which carries the live score) every 10 minutes,
-or every 30 seconds while a game is on or about to start. On the Pi everything
-goes through `server.py`, because ESPN's team endpoint sends no CORS headers;
-opened as a file, only the schedules (records, results, upcoming games) load.
+or every 30 seconds while a game is on or about to start. Everything goes
+through `server.py` (ESPN doesn't reliably allow cross-origin requests), so
+sports don't load when `index.html` is opened as a file.
 The default teams are in `sports.teams` in `config.js`.
 
 ### Night mode
@@ -167,7 +214,8 @@ is in `config.js`: edit it and reload. Settings changed on the screen win over
 Preview a single scene on any computer by opening `index.html` directly (uses
 the sample data), optionally with a hash:
 `index.html#scene=stats`, `#scene=gains`, `#scene=pets`, `#scene=clan`, `#scene=sports`,
-`#scene=max`, `#scene=Mining`, `#settings=1&tab=2`, `#night=1` (or `#night=0`).
+`#scene=max`, `#scene=Mining`, `#scene=wow`, `#scene=wowgear`, `#scene=wowstats`,
+`#games=wow`, `#settings=1&tab=2`, `#wifi=1`, `#night=1` (or `#night=0`).
 
 Run it with live data on any computer with Python 3:
 
@@ -222,4 +270,6 @@ keyboard and run `sudo nmtui`.
 Old School RuneScape and its artwork are © Jagex Ltd. This project is not
 affiliated with Jagex. Images are loaded at runtime from the
 [OSRS Wiki](https://oldschool.runescape.wiki/) and are not part of this
-repository. Weather by [Open-Meteo](https://open-meteo.com/).
+repository. World of Warcraft is © Blizzard Entertainment; character data
+and renders come from Blizzard's API at runtime. This project is not
+affiliated with Blizzard. Weather by [Open-Meteo](https://open-meteo.com/).
