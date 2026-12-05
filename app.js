@@ -1408,12 +1408,15 @@
     : `<span class="${cls} wow-av-letter" style="--accent:${c.color}">${esc(c.cls.charAt(0) || "?")}</span>`;
 
   // Statistics worth showing, matched by name (Blizzard omits counters that are still 0).
+  // Names checked against real WoW Forever /achievements/statistics data (Dec 2026).
   const STAT_PICKS = [
-    [/^total deaths$/i, "Deaths"], [/^quests completed$/i, "Quests completed"],
-    [/^creatures killed$|^total kills$/i, "Creatures killed"], [/^most gold ever owned$|^total gold acquired$/i, "Gold", "gold"],
-    [/^flight paths taken$/i, "Flight paths taken"], [/^hearthstones? used$|^hearthstone uses$/i, "Hearthstones used"],
-    [/^dungeons? entered$|instances entered/i, "Dungeons entered"], [/^deaths from falling$|^falling deaths$/i, "Deaths from falling"],
-    [/^epic items looted$|^rare items looted$/i, "Rare loot"], [/^beverages consumed$|^food eaten$/i, "Food & drink"],
+    [/^quests completed$/i, "Quests completed"], [/^creatures killed$/i, "Creatures killed"],
+    [/^total deaths$/i, "Deaths"], [/^total 5-player dungeons entered$|^dungeons? entered$/i, "Dungeons entered"],
+    [/^most gold ever owned$|^total gold acquired$/i, "Gold", "gold"],
+    [/^flight paths taken$/i, "Flight paths taken"], [/^number of times hearthed$|^hearthstones? used$/i, "Hearthstones used"],
+    [/^total killing blows$/i, "Killing blows"], [/^fish caught$/i, "Fish caught"],
+    [/^epic items looted$/i, "Epic items looted"], [/^deaths from falling$/i, "Deaths from falling"],
+    [/^beverages consumed$/i, "Drinks"], [/^times camped$/i, "Times camped"],
   ];
   function wowStatList() {
     const flat = [];

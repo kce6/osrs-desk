@@ -182,6 +182,19 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def log_message(self, fmt, *args):
         pass  # keep the Pi's journal quiet
 
+    # Static files: make the browser re-check them (a cheap 304) so an update shows up
+    # after a reload instead of an old cached app.js/style.css.
+    def send_header(self, keyword, value):
+        if keyword.lower() == "cache-control":
+            self._cache_set = True
+        super().send_header(keyword, value)
+
+    def end_headers(self):
+        if not getattr(self, "_cache_set", False):
+            super().send_header("Cache-Control", "no-cache")
+        self._cache_set = False
+        super().end_headers()
+
     def send_bytes(self, body, ctype, cache="no-store", status=200):
         self.send_response(status)
         self.send_header("Content-Type", ctype)
