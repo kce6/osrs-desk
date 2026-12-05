@@ -61,6 +61,8 @@
   };
 
   const $ = (id) => document.getElementById(id);
+  // For text that isn't ours (Wi-Fi names, typed text) going into HTML.
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
   const fmt = (n) => Number(n).toLocaleString("en-US");
   const wiki = (file) => {
     const enc = encodeURIComponent(file.replace(/ /g, "_"));
@@ -501,7 +503,8 @@
       if (Math.abs(dx) > 120 && Math.abs(dy) < 120) { if (!editing) cycleLayout(dx < 0 ? 1 : -1); return; }
       if (Math.hypot(dx, dy) > 15) return;
       if (editing) return editTap(target);
-      if (target.closest('.slot[data-widget="stage"]')) nextNow();
+      if (target.closest("#netbar")) openWifiSetup();
+      else if (target.closest('.slot[data-widget="stage"]')) nextNow();
       else if (target.closest('.slot[data-widget="ticker"]')) openWatch();
     });
     document.addEventListener("keydown", (ev) => {
@@ -1289,12 +1292,149 @@
     })).sort((a, b) => a.name.localeCompare(b.name)));
   }
 
+  /* ---------------- Wi-Fi setup ----------------
+     server.py talks to NetworkManager (nmcli). If the Pi has no internet for two
+     checks in a row (~35 s after boot), the Wi-Fi screen opens by itself: pick a
+     network, type the password on the on-screen keyboard, done. NetworkManager
+     remembers it. A banner stays up while offline; tap it to get back here.
+  */
+  const wifi = { available: false, online: true, ssid: null, signal: 0, offlineChecks: 0, autoOpened: false };
+
+  async function checkWifi() {
+    if (LOCAL_FILE) return;
+    try {
+      const r = await fetch("/api/wifi/status", { cache: "no-store" });
+      if (r.ok) Object.assign(wifi, await r.json());
+    } catch (e) { /* server not reachable: leave as is */ }
+    const offline = wifi.available && !wifi.online;
+    wifi.offlineChecks = offline ? wifi.offlineChecks + 1 : 0;
+    if (!offline) wifi.autoOpened = false;
+    document.body.classList.toggle("offline", offline);
+    if (wifi.offlineChecks >= 2 && !wifi.autoOpened && !watchOpen && !(textEdit && textEdit.spec.type === "wifi")) {
+      wifi.autoOpened = true;
+      openWifiSetup();
+    }
+    if (settingsOpen && !textEdit && sTab === 5) renderSettings();
+    setTimeout(checkWifi, offline ? 20000 : 120000);
+  }
+
+  const bars = (sig) => `<span class="bars">${[20, 40, 60, 80].map((t) => `<i class="${sig >= t ? "on" : ""}"></i>`).join("")}</span>`;
+
+  function openWifiSetup() {
+    if (!settingsOpen) openSettings();
+    sTab = 5;
+    openWifiPicker();
+  }
+
+  function openWifiPicker() {
+    textEdit = { spec: SETTINGS.find((s) => s.type === "wifi"), mode: "list", nets: null, value: "", shift: false };
+    scanWifi();
+  }
+
+  async function scanWifi() {
+    const t = textEdit;
+    t.busy = true; t.error = ""; renderSettings();
+    try {
+      const j = await (await fetch("/api/wifi/scan", { cache: "no-store" })).json();
+      t.nets = j.networks || [];
+      if (j.error) t.error = j.error;
+    } catch (e) { t.nets = []; t.error = "Couldn't scan for networks"; }
+    t.busy = false;
+    if (textEdit === t) renderSettings();
+  }
+
+  async function connectWifi(ssid, password) {
+    const t = textEdit;
+    t.busy = true; t.error = ""; renderSettings();
+    let res;
+    try {
+      const r = await fetch("/api/wifi/connect", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ssid, password }),
+      });
+      res = r.ok ? await r.json() : { ok: false, error: `Server said ${r.status}` };
+    } catch (e) { res = { ok: false, error: "Couldn't reach the Pi's server" }; }
+    t.busy = false;
+    if (res.ok) {
+      toast(`Connected to ${ssid}`);
+      t.mode = "done"; t.value = "";
+      if (textEdit === t) renderSettings();
+      setTimeout(() => location.reload(), 2500);   // fetch everything fresh
+      return;
+    }
+    t.error = res.error || "Couldn't connect";
+    if (textEdit === t) renderSettings();
+  }
+
+  function wifiHtml() {
+    const t = textEdit;
+    if (t.mode === "done") return `
+      <div class="wl-box st-box wifi-box"><div class="wl-head"><h2>Wi-Fi</h2></div>
+        <div class="wifi-big">✓ Connected to ${esc(t.net ? t.net.ssid : "")}<small>Loading the dashboard…</small></div></div>`;
+    if (t.mode === "pass") {
+      const shown = t.show ? esc(t.value) : "•".repeat(t.value.length);
+      return `
+        <div class="wl-box st-box wifi-box">
+          <div class="wl-head"><h2>Password for ${esc(t.net.ssid)}</h2>
+            <div class="st-btns"><button data-s="wback">Back</button><button class="primary" data-s="wconnect"${t.busy ? " disabled" : ""}>Connect</button></div></div>
+          <div class="wl-search wifi-pass"><span class="q">${shown || `<span class="dim">Type the Wi-Fi password…</span>`}</span><span class="caret"></span>
+            <button class="wifi-show" data-s="wshow">${t.show ? "Hide" : "Show"}</button></div>
+          <div class="st-hint ${t.error ? "wifi-err" : ""}">${t.busy ? "Connecting… this can take up to a minute."
+            : t.error ? esc(t.error) : "Capitals matter. ⇧ = caps lock, #+= = numbers and symbols."}</div>
+          ${keysHtml("s")}
+        </div>`;
+    }
+    const nets = t.nets || [];
+    return `
+      <div class="wl-box st-box wifi-box">
+        <div class="wl-head"><h2>Wi-Fi</h2>
+          <div class="st-btns"><button data-s="wrescan"${t.busy ? " disabled" : ""}>Rescan</button><button class="primary" data-s="cancel">Close</button></div></div>
+        <div class="st-hint">${wifi.online ? `Connected${wifi.ssid ? ` to <b>${esc(wifi.ssid)}</b>` : ""}. Tap a network to switch.`
+          : `<span class="sp-live">Not connected to the internet.</span> Tap your Wi-Fi network:`}</div>
+        <div class="wifi-list">${t.busy ? `<div class="dim">Looking for networks…</div>`
+          : nets.map((n, i) => `<button class="res${n.active ? " on" : ""}" data-s="wpick" data-o="${i}">
+              ${bars(n.signal)}<span class="rn">${esc(n.ssid)}</span>
+              <span class="rp">${n.active ? "connected" : n.security ? "secured" : "open"}</span></button>`).join("")
+            || `<div class="dim">${t.error ? esc(t.error) : "No networks found. Tap Rescan."}</div>`}</div>
+        <div class="st-foot"><span class="dim">Hidden network or a wired connection? Plug in a keyboard and run <b>sudo nmtui</b>.</span></div>
+      </div>`;
+  }
+
+  function wifiAction(act, btn) {
+    const t = textEdit;
+    if (t.busy && act !== "cancel") return;
+    switch (act) {
+      case "cancel": textEdit = null; break;
+      case "wrescan": return scanWifi();
+      case "wpick": {
+        const n = t.nets[Number(btn.dataset.o)];
+        if (n.active && wifi.online) { toast(`Already on ${n.ssid}`); return; }
+        t.net = n;
+        if (!n.security) return connectWifi(n.ssid, "");
+        Object.assign(t, { mode: "pass", value: "", password: true, shift: false, sym: false, show: false, error: "" });
+        break;
+      }
+      case "wback": Object.assign(t, { mode: "list", password: false, error: "" }); break;
+      case "wshow": t.show = !t.show; break;
+      case "ok":
+      case "wconnect":
+        if (t.mode !== "pass") return;
+        if (t.value.length < 8) { t.error = "Wi-Fi passwords are at least 8 characters"; break; }
+        return connectWifi(t.net.ssid, t.value);
+      case "key": t.value += t.sym || keyUpper(t) ? btn.dataset.k : btn.dataset.k.toLowerCase(); t.error = ""; break;
+      case "shift": t.shift = !t.shift; break;
+      case "sym": t.sym = !t.sym; break;
+      case "back": t.value = t.value.slice(0, -1); break;
+      case "clear": t.value = ""; break;
+    }
+    renderSettings();
+  }
+
   /* ---------------- settings menu (press and hold → ⚙ Settings, or "s") ----------------
      Each entry edits one config.js value. Changes apply right away and are saved
      in localStorage (only the ones that differ from config.js). Player, clan,
      weather place and units reload the page when the menu closes.
   */
-  const TABS = ["Display", "Pages", "Night", "Player", "Sports"];
+  const TABS = ["Display", "Pages", "Night", "Player", "Sports", "Wi-Fi"];
   const RELOAD = new Set(["player", "clan", "city", "lat", "lon", "units"]);
   const pad2 = (n) => String(n).padStart(2, "0");
   const fmtTime = (v) => {
@@ -1328,6 +1468,8 @@
     { tab: 3, label: "Weather", path: "city", type: "city", hint: "Type a town, then Search and pick one" },
 
     { tab: 4, label: "Teams", path: "sports.teams", type: "teams", after: () => loadSports() },
+
+    { tab: 5, label: "Network", type: "wifi" },
   ];
   const PATHS = [...SETTINGS.filter((s) => s.path).map((s) => s.path), "lat", "lon"];
 
@@ -1374,6 +1516,10 @@
           <button data-s="text" data-n="${n}">Change</button>`;
       case "run":
         return `<button data-s="run" data-n="${n}">${s.text}</button>`;
+      case "wifi":
+        if (!wifi.available) return `<span class="st-val st-text dim">${LOCAL_FILE ? "Only on the Pi" : "Managed by the system (no NetworkManager)"}</span>`;
+        return `<span class="st-val st-text">${wifi.ssid ? `${bars(wifi.signal)} ${esc(wifi.ssid)}` : `<span class="dim">Not connected</span>`}${wifi.online ? "" : ` <span class="sp-live">· no internet</span>`}</span>
+          <button data-s="wifi" data-n="${n}">Change</button>`;
       case "teams":
         return (v || []).map((t, o) => {
           const st = sports.teams[teamKey(t)];
@@ -1394,7 +1540,7 @@
         <div class="wl-head"><h2>Add teams</h2><button class="primary" data-s="cancel">Done</button></div>
         <div class="st-leagues">${Object.entries(LEAGUES).map(([k, [, name]]) =>
           `<button class="seg${k === t.league ? " on" : ""}" data-s="league" data-o="${k}">${name}</button>`).join("")}</div>
-        <div class="wl-search"><span class="q">${t.value || `<span class="dim">Filter by name…</span>`}</span><span class="caret"></span></div>
+        <div class="wl-search"><span class="q">${esc(t.value) || `<span class="dim">Filter by name…</span>`}</span><span class="caret"></span></div>
         <div class="wl-results st-teams">${t.busy ? `<div class="dim">Loading teams…</div>`
           : list.map((x) => {
             const on = mine.has(teamKey(x));
@@ -1413,18 +1559,23 @@
     if (textEdit === t) renderSettings();
   }
 
+  // Names auto-capitalise each word (⇧ flips the next letter). Passwords type
+  // exactly what is shown: ⇧ works like caps lock and #+= switches to symbols.
+  const SYMS = ["1234567890", "!@#$%^&*()", "-_=+[]{}\\|", ";:'\",.<>/?", "`~"];
+  const keyUpper = (t) => (t.password ? !!t.shift : t.shift !== (!t.value || t.value.endsWith(" ")));
   function keysHtml(attr, digits = true) {
-    const upper = textEdit.shift !== (!textEdit.value || textEdit.value.endsWith(" "));
-    const rows = digits ? ["1234567890", ...KEYS] : KEYS;
+    const t = textEdit, upper = keyUpper(t);
+    const rows = t.sym ? SYMS : digits ? ["1234567890", ...KEYS] : KEYS;
     return `<div class="wl-keys">
-      ${rows.map((row) => `<div class="krow">${[...row].map((k) => `<button data-${attr}="key" data-k="${k}">${upper ? k : k.toLowerCase()}</button>`).join("")}</div>`).join("")}
-      <div class="krow"><button class="${textEdit.shift ? "on" : ""}" data-${attr}="shift">⇧</button><button class="wide" data-${attr}="key" data-k=" ">space</button><button data-${attr}="back">⌫</button><button data-${attr}="clear">clear</button></div>
+      ${rows.map((row) => `<div class="krow">${[...row].map((k) => `<button data-${attr}="key" data-k="${esc(k)}">${esc(t.sym || upper ? k : k.toLowerCase())}</button>`).join("")}</div>`).join("")}
+      <div class="krow"><button class="${t.shift ? "on" : ""}" data-${attr}="shift">⇧</button>${t.password ? `<button class="${t.sym ? "on" : ""}" data-${attr}="sym">${t.sym ? "ABC" : "#+="}</button>` : ""}<button class="wide" data-${attr}="key" data-k=" ">space</button><button data-${attr}="back">⌫</button><button data-${attr}="clear">clear</button></div>
     </div>`;
   }
 
   function renderSettings() {
     const el = $("settings");
     if (textEdit && textEdit.spec.type === "teams") { el.innerHTML = teamPickerHtml(); return; }
+    if (textEdit && textEdit.spec.type === "wifi") { el.innerHTML = wifiHtml(); return; }
     if (textEdit) {
       const s = textEdit.spec, city = s.type === "city";
       const res = textEdit.results;
@@ -1433,7 +1584,7 @@
           <div class="wl-head"><h2>${s.label}</h2>
             <div class="st-btns"><button data-s="cancel">Cancel</button><button class="primary" data-s="ok">${city ? "Search" : "Save"}</button></div></div>
           <div class="st-hint">${s.hint || ""}</div>
-          <div class="wl-search"><span class="q">${textEdit.value || `<span class="dim">${s.empty || "Type…"}</span>`}</span><span class="caret"></span></div>
+          <div class="wl-search"><span class="q">${esc(textEdit.value) || `<span class="dim">${s.empty || "Type…"}</span>`}</span><span class="caret"></span></div>
           ${city ? `<div class="wl-results st-places">${
             textEdit.busy ? `<div class="dim">Searching…</div>`
             : res ? (res.length ? res.map((r, i) => `<button class="res" data-s="pick" data-o="${i}"><span></span><span class="rn">${r.label}</span><span class="rp">${r.lat.toFixed(2)}, ${r.lon.toFixed(2)}</span><span class="ra">+</span></button>`).join("")
@@ -1459,7 +1610,8 @@
 
   function bumpIdle() {
     clearTimeout(idleTimer);
-    idleTimer = setTimeout(() => settingsOpen && closeSettings(), 180000);   // don't leave it up all day
+    // Don't leave it up all day (but stay put while Wi-Fi still needs setting up).
+    idleTimer = setTimeout(() => settingsOpen && !(wifi.available && !wifi.online) && closeSettings(), 180000);
   }
 
   function openSettings() {
@@ -1506,15 +1658,18 @@
     const s = SETTINGS[Number(btn.dataset.n)];
     const act = btn.dataset.s;
     if (act !== "resetall") resetArmed = false;
+    if (textEdit && textEdit.spec.type === "wifi") return wifiAction(act, btn);
     if (textEdit) {
       const t = textEdit;
       switch (act) {
         case "key": {
-          const upper = t.shift !== (!t.value || t.value.endsWith(" "));
-          t.value += upper ? btn.dataset.k : btn.dataset.k.toLowerCase();
-          t.shift = false; t.results = null; break;
+          const k = btn.dataset.k;
+          t.value += t.sym || keyUpper(t) ? k : k.toLowerCase();
+          if (!t.password) t.shift = false;
+          t.results = null; break;
         }
         case "shift": t.shift = !t.shift; break;
+        case "sym": t.sym = !t.sym; break;
         case "back": t.value = t.value.slice(0, -1); t.results = null; break;
         case "clear": t.value = ""; t.results = null; break;
         case "cancel": textEdit = null; break;
@@ -1563,6 +1718,7 @@
       }
       case "text": textEdit = { spec: s, value: sGet(s) || "", shift: false, results: null }; break;
       case "run": return s.run();
+      case "wifi": return openWifiPicker();
       case "tremove": sSet(s, sGet(s).filter((_, i) => i !== Number(btn.dataset.o))); break;
       case "tadd":
         textEdit = { spec: s, value: "", shift: false, results: null, league: "nfl", teams: null };
@@ -1583,6 +1739,10 @@
     if (!textEdit) {
       if (ev.key === "Escape" || ev.key === "Enter") closeSettings();
       else if (ev.key === "ArrowRight" || ev.key === "ArrowLeft") { sTab = (sTab + (ev.key === "ArrowRight" ? 1 : TABS.length - 1)) % TABS.length; renderSettings(); }
+      return;
+    }
+    if (textEdit.spec.type === "wifi" && textEdit.mode !== "pass") {
+      if (ev.key === "Escape") { textEdit = null; renderSettings(); }
       return;
     }
     if (ev.key === "Escape") textEdit = null;
@@ -1663,6 +1823,9 @@
     loadWeather();
     setInterval(loadWeather, C.weatherRefreshMinutes * 60000);
     loadSports();                            // reschedules itself (faster during games)
+    // Give NetworkManager time to join a known network after boot; then checkWifi reschedules itself.
+    setTimeout(checkWifi, params.get("wifi") ? 500 : 15000);
+    if (params.get("wifi")) setTimeout(openWifiSetup, 1500);   // preview hook: #wifi=1
 
     womUpdate();
     setInterval(womUpdate, C.womUpdateHours * 3600000);

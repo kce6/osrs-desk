@@ -487,6 +487,30 @@ body.watching #watch, body.setting #settings {
 #settings .st-leagues button.on { color: var(--yellow); background: linear-gradient(180deg, #4f5a37, #39402a); }
 .st-teams { min-height: 156px !important; }
 
+/* ---------- Wi-Fi ---------- */
+#netbar {
+  display: none; position: fixed; top: 0; left: 50%; transform: translateX(-50%); z-index: 22;
+  padding: 10px 28px; border-radius: 0 0 8px 8px; background: #5a0e08; border: 2px solid var(--red); border-top: none;
+  color: var(--white); font-size: 20px; text-shadow: var(--shadow); box-shadow: 0 6px 20px #000;
+}
+body.offline #netbar { display: block; }
+body.setting #netbar, body.night #netbar { display: none; }
+.bars { display: inline-flex; align-items: flex-end; gap: 2px; height: 18px; flex: none; }
+.bars i { width: 4px; background: #00000088; border-radius: 1px; }
+.bars i:nth-child(1) { height: 25%; } .bars i:nth-child(2) { height: 50%; }
+.bars i:nth-child(3) { height: 75%; } .bars i:nth-child(4) { height: 100%; }
+.bars i.on { background: var(--green); }
+.wifi-list { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; align-content: start; flex: 1; }
+.wifi-list .res { grid-template-columns: 24px 1fr auto; height: 52px; font-size: 19px; }
+.wifi-list .rp { color: var(--dim); font-size: 15px; }
+.wifi-pass { position: relative; }
+.wifi-pass .q { letter-spacing: .08em; }
+#settings .wifi-show { position: absolute; right: 8px; height: 38px; padding: 0 16px; font-size: 16px; }
+.wifi-err { color: var(--red); }
+.wifi-big { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; font-size: 34px; color: var(--green); text-shadow: var(--shadow); }
+.wifi-big small { font-size: 18px; color: var(--dim); margin-top: 12px; }
+#settings button[disabled] { opacity: .5; }
+
 /* ---------- night mode ---------- */
 #night { display: none; }
 body.night #night {

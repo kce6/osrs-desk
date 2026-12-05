@@ -1,5 +1,7 @@
 # Wiki images downloaded at runtime (Jagex artwork, not redistributed in this repo)
 cache/
+# Blizzard API client ID/secret (made by setup_wow_key.py); never commit
+secrets.json
 __pycache__/
 *.pyc
 .DS_Store

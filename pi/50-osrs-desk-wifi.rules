@@ -1,0 +1,11 @@
+// Let members of the netdev group manage Wi-Fi through NetworkManager without a
+// password prompt, so the dashboard's on-screen Wi-Fi setup (server.py runs as a
+// systemd *user* service, which polkit doesn't treat as an active desktop session)
+// can scan and connect.
+//   sudo cp pi/50-osrs-desk-wifi.rules /etc/polkit-1/rules.d/
+//   sudo usermod -aG netdev "$USER"     (then reboot)
+polkit.addRule(function (action, subject) {
+  if (action.id.indexOf("org.freedesktop.NetworkManager.") === 0 && subject.isInGroup("netdev")) {
+    return polkit.Result.YES;
+  }
+});

@@ -15,7 +15,8 @@ Chromium (kiosk)  ──►  server.py on localhost:8080
                          ├─ /api/hiscores    → proxies the OSRS hiscores JSON (Jagex sends no CORS headers)
                          ├─ /wiki/<file>     → OSRS Wiki images, downloaded once and cached in ./cache
                          ├─ /api/prices/...  → OSRS Wiki real-time GE prices (cached)
-                         └─ /api/sports/...  → ESPN scores and schedules (cached)
+                         ├─ /api/sports/...  → ESPN scores and schedules (cached)
+                         └─ /api/wifi/...    → Wi-Fi status / scan / connect via nmcli
 Straight from the browser (both allow cross-origin requests, no API key):
   Open-Meteo        → weather, and place search in the settings menu
   Wise Old Man API  → gains, clan, competitions (~7 requests/hour; their limit is 20/min)
@@ -195,12 +196,23 @@ echo "$HOME/osrs-desk/pi/kiosk.sh &" >> ~/.config/labwc/autostart
 
 # 4. Stop the screen from going blank
 sudo raspi-config   # Display Options → Screen Blanking → No
+
+# 5. Let the dashboard set up Wi-Fi (on-screen network picker)
+sudo cp ~/osrs-desk/pi/50-osrs-desk-wifi.rules /etc/polkit-1/rules.d/
+sudo usermod -aG netdev "$USER"
 ```
 
 Reboot. To get out of kiosk mode, plug in a keyboard and press `Alt+F4`.
 
-**Wi-Fi:** to join a new network, run `sudo nmtui` (keyboard attached, or over
-SSH) or use the network icon on the desktop.
+**Wi-Fi:** if the Pi has no internet about 35 seconds after starting, the
+Wi-Fi screen opens by itself: tap the network, type the password on the
+on-screen keyboard (⇧ is caps lock, `#+=` has numbers and symbols), Connect.
+NetworkManager remembers it. A red "No internet" banner stays at the top while
+offline (tap it to come back), and ⚙ Settings → Wi-Fi changes network later.
+`server.py` does this with `nmcli` (`/api/wifi/status`, `/scan`, `/connect`;
+connect only accepts requests from the dashboard itself). A failed password
+doesn't leave a broken saved network behind. Hidden networks: plug in a
+keyboard and run `sudo nmtui`.
 
 **Updating:** `cd ~/osrs-desk && git pull`, then reboot (or
 `systemctl --user restart osrs-desk` and press `F5`).

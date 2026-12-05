@@ -7,6 +7,8 @@
   /api/prices/<ep>  -> OSRS Wiki real-time GE prices (mapping, latest, timeseries),
                        cached, with the descriptive User-Agent the wiki asks for
   /api/sports/...   -> ESPN scores/schedules for favourite teams (cached)
+  /api/wifi/...     -> Wi-Fi status, scan and connect through NetworkManager (nmcli),
+                       for the on-screen Wi-Fi setup
 
 Run:  python3 server.py      then open http://localhost:8080
 """
@@ -14,6 +16,8 @@ import http.server
 import json
 import os
 import re
+import shutil
+import subprocess
 import threading
 import time
 import urllib.error
@@ -42,6 +46,11 @@ SPORTS_TTL = {"teams": 24 * 3600, "team": 30, "schedule": 30 * 60}
 SAFE_NAME = re.compile(r"^[\w .'()&+-]{1,120}\.(gif|png|jpg|jpeg|webp)$", re.I)
 TYPES = {"gif": "image/gif", "png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "webp": "image/webp"}
 
+# Wi-Fi through NetworkManager. OSRS_NMCLI can point at a stand-in for testing.
+NMCLI = os.environ.get("OSRS_NMCLI") or shutil.which("nmcli")
+LOCAL_ORIGINS = {None, f"http://localhost:{PORT}", f"http://127.0.0.1:{PORT}"}
+_wifi_lock = threading.Lock()  # one nmcli change at a time
+
 os.makedirs(CACHE, exist_ok=True)
 _hiscore_cache = {}  # player -> (time, bytes)
 _lock = threading.Lock()
@@ -51,6 +60,74 @@ def fetch(url, timeout=15):
     req = urllib.request.Request(url, headers={"User-Agent": UA})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return r.read()
+
+
+def nm(args, timeout=20):
+    """Run nmcli (no shell) with untranslated output."""
+    env = dict(os.environ, LC_ALL="C", LANG="C")
+    return subprocess.run([NMCLI, *args], capture_output=True, text=True, timeout=timeout, env=env)
+
+
+def terse_fields(line):
+    """Split one line of `nmcli -t` output; values escape ':' as '\\:'."""
+    return [p.replace("\\:", ":").replace("\\\\", "\\") for p in re.split(r"(?<!\\):", line)]
+
+
+def wifi_networks(rescan="no"):
+    r = nm(["-t", "-f", "IN-USE,SSID,SIGNAL,SECURITY", "dev", "wifi", "list", "--rescan", rescan], timeout=30)
+    best = {}
+    for line in r.stdout.splitlines():
+        f = terse_fields(line)
+        if len(f) < 4 or not f[1]:
+            continue  # hidden networks have no SSID
+        net = {"ssid": f[1], "signal": int(f[2]) if f[2].isdigit() else 0,
+               "security": f[3] if f[3] not in ("", "--") else "", "active": f[0].strip() == "*"}
+        old = best.get(net["ssid"])
+        if not old:
+            best[net["ssid"]] = net
+        else:  # one SSID, several access points / bands: merge them
+            old["active"] = old["active"] or net["active"]
+            old["signal"] = max(old["signal"], net["signal"])
+            old["security"] = old["security"] or net["security"]
+    return sorted(best.values(), key=lambda n: (not n["active"], -n["signal"]))[:20]
+
+
+def wifi_status():
+    if not NMCLI:
+        return {"available": False}
+    state = nm(["-t", "-f", "STATE", "general"]).stdout.strip()
+    nets = wifi_networks()
+    cur = next((n for n in nets if n["active"]), None)
+    return {"available": True, "state": state, "online": state == "connected",
+            "ssid": cur["ssid"] if cur else None, "signal": cur["signal"] if cur else 0}
+
+
+def wifi_connect(ssid, password):
+    if not NMCLI:
+        return {"ok": False, "error": "NetworkManager (nmcli) isn't available"}
+    if not isinstance(ssid, str) or not 1 <= len(ssid.encode()) <= 32:
+        return {"ok": False, "error": "Bad network name"}
+    if not isinstance(password, str) or len(password) > 64 or (password and len(password) < 8):
+        return {"ok": False, "error": "Wi-Fi passwords are 8 to 64 characters"}
+    with _wifi_lock:
+        names = lambda: set(nm(["-t", "-f", "NAME", "connection", "show"]).stdout.splitlines())
+        before = names()
+        args = ["dev", "wifi", "connect", ssid] + (["password", password] if password else [])
+        try:
+            r = nm(args, timeout=60)
+        except subprocess.TimeoutExpired:
+            r = None
+        if r and r.returncode == 0:
+            return {"ok": True}
+        # Don't leave a saved profile with a wrong password behind.
+        for name in names() - before:
+            nm(["connection", "delete", name])
+        err = (r.stderr or r.stdout).strip() if r else "Timed out"
+        if re.search(r"secrets were required|802-1x|psk|password", err, re.I):
+            err = "Wrong password?"
+        elif "No network with SSID" in err:
+            err = "Network not found. Move closer or rescan."
+        return {"ok": False, "error": err.replace("Error: ", "")[:160]}
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):
@@ -78,9 +155,39 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self.prices(url.path[len("/api/prices/"):], urllib.parse.parse_qs(url.query))
         if url.path.startswith("/api/sports/"):
             return self.sports(url.path[len("/api/sports/"):])
+        if url.path in ("/api/wifi/status", "/api/wifi/scan"):
+            if not NMCLI:
+                return self.send_json({"available": False, "networks": []})
+            try:
+                if url.path.endswith("status"):
+                    return self.send_json(wifi_status())
+                return self.send_json({"available": True, "networks": wifi_networks("yes")})
+            except (OSError, subprocess.SubprocessError) as e:
+                return self.send_json({"available": False, "error": str(e)[:160]})
         if url.path.startswith("/cache/") or url.path.endswith(".py"):
             return self.send_error(404)
         return super().do_GET()
+
+    def send_json(self, obj, status=200):
+        return self.send_bytes(json.dumps(obj).encode(), "application/json", status=status)
+
+    def do_POST(self):
+        if urllib.parse.urlparse(self.path).path != "/api/wifi/connect":
+            return self.send_error(404)
+        # Only the dashboard itself may change Wi-Fi (not some other web page).
+        if self.headers.get("Origin") not in LOCAL_ORIGINS or self.headers.get("Content-Type") != "application/json":
+            return self.send_error(403)
+        length = int(self.headers.get("Content-Length") or 0)
+        if length > 1024:
+            return self.send_error(413)
+        try:
+            body = json.loads(self.rfile.read(length) or b"{}")
+        except ValueError:
+            return self.send_error(400)
+        try:
+            return self.send_json(wifi_connect(body.get("ssid"), body.get("password") or ""))
+        except (OSError, subprocess.SubprocessError) as e:
+            return self.send_json({"ok": False, "error": str(e)[:160]})
 
     def hiscores(self, player):
         player = player.strip()[:12]
