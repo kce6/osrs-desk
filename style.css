@@ -359,6 +359,11 @@ body.editing #editbar { display: flex; }
 .tk .chg.up { color: var(--green); }
 .tk .chg.down { color: var(--red); }
 .tk .chg.flat { color: var(--dim); }
+/* Auction house items in the same ticker */
+.ge-tag.ah { background: linear-gradient(180deg, #ffd24a, #b8860b); }
+.ge-tag.in { margin-right: 18px; align-self: center; font-size: min(15px, 34cqh); }
+.tk img.wi { image-rendering: auto; border-radius: 4px; border: 1px solid #000; filter: none; }
+.tk .tt { font-size: .7em; color: var(--dim); text-transform: uppercase; letter-spacing: .04em; }
 
 /* Short slots: the two resets side by side. */
 @container (max-height: 130px) {

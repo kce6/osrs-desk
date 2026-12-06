@@ -9,12 +9,16 @@
   /api/sports/...   -> ESPN scores/schedules for favourite teams (cached)
   /api/wow/character -> a World of Warcraft character from Blizzard's API (token + cache;
                        key in secrets.json, see setup_wow_key.py)
+  /api/wow/guild    -> guild summary and roster
+  /api/wow/ah       -> auction house prices (cheapest buyout per item, hourly snapshot)
+  /api/wow/item     -> an item's id, quality and icon by name
   /api/wifi/...     -> Wi-Fi status, scan and connect through NetworkManager (nmcli),
                        for the on-screen Wi-Fi setup
 
 Run:  python3 server.py      then open http://localhost:8080
 """
 import base64
+import gzip
 import http.server
 import json
 import os
@@ -191,14 +195,184 @@ CLASS_IDS = {1: "Warrior", 2: "Paladin", 3: "Hunter", 4: "Rogue", 5: "Priest", 6
              8: "Mage", 9: "Warlock", 10: "Monk", 11: "Druid", 12: "Demon Hunter", 13: "Evoker"}
 
 
-def api_get(region, path, namespace):
+def api_get(region, path, namespace, query="", timeout=20):
     token = wow_token()
     if not token:
         raise LookupError("no key")
-    url = f"https://{region}.api.blizzard.com{path}?namespace={namespace}-{region}&locale=en_US"
-    req = urllib.request.Request(url, headers={"Authorization": "Bearer " + token, "User-Agent": UA})
-    with urllib.request.urlopen(req, timeout=20) as r:
-        return json.load(r)
+    url = f"https://{region}.api.blizzard.com{path}?namespace={namespace}-{region}&locale=en_US{query}"
+    req = urllib.request.Request(url, headers={"Authorization": "Bearer " + token, "User-Agent": UA,
+                                               "Accept-Encoding": "gzip"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        body = r.read()
+        if r.headers.get("Content-Encoding") == "gzip":
+            body = gzip.decompress(body)
+    return json.loads(body)
+
+
+# Auction house (WoW Forever). Blizzard publishes every listing of each auction house about
+# once an hour (~20 MB for a big one). We keep only the cheapest buyout per item and how many
+# listings there are, plus a day of hourly snapshots for the "since yesterday" change.
+# Auction houses come in sets (Alliance, Horde, Blackwater), one set per kind of world;
+# Blizzard doesn't say which set is which, so the display's setting picks one (wow.ahSet).
+AH_TTL = 3600
+AH_KEEP = 26 * 3600
+_ah = {}          # house id -> {"at", "prices": {id: [min, listings]}, "hist": [[ts, {id: min}], ...]}
+_ah_busy = set()
+_ah_index = {}    # region -> (time, {"ALLIANCE": [ids], "HORDE": [...], "NEUTRAL": [...]})
+_items = None     # item id (str) -> {"name", "quality", "icon"}, kept in cache/wow_items.json
+_item_miss = {}   # id or name -> time we last failed to find it
+ITEMS_FILE = os.path.join(CACHE, "wow_items.json")
+
+
+def ah_houses(region):
+    with _lock:
+        hit = _ah_index.get(region)
+    if hit and time.time() - hit[0] < 24 * 3600:
+        return hit[1]
+    idx = api_get(region, "/data/wow/ruleset/2/auctions/index", "dynamic-forever")
+    out = {"ALLIANCE": [], "HORDE": [], "NEUTRAL": []}
+    for a in idx.get("auctions") or []:
+        kind = "ALLIANCE" if "Alliance" in a.get("name", "") else "HORDE" if "Horde" in a.get("name", "") else "NEUTRAL"
+        out[kind].append(a["id"])
+    with _lock:
+        _ah_index[region] = (time.time(), out)
+    return out
+
+
+def ah_file(region, house):
+    return os.path.join(CACHE, f"wow_ah_{region}_{house}.json")
+
+
+def ah_refresh(region, house):
+    """Download one auction house and boil it down. Runs in its own thread."""
+    try:
+        prices = {}
+        base = f"/data/wow/ruleset/2/auctions/{house}"
+        for path in (base, base + "/commodities"):
+            try:
+                doc = api_get(region, path, "dynamic-forever", timeout=120)
+            except urllib.error.HTTPError:
+                continue
+            for a in doc.get("auctions") or []:
+                qty = a.get("quantity") or 1
+                unit = a.get("unit_price") or (a.get("buyout") or 0) / qty
+                iid = (a.get("item") or {}).get("id")
+                if not iid or unit <= 0:
+                    continue
+                p = prices.get(iid)
+                if p is None:
+                    prices[iid] = [unit, 1]
+                else:
+                    p[1] += 1
+                    if unit < p[0]:
+                        p[0] = unit
+            del doc
+        if not prices:
+            return
+        now = time.time()
+        with _lock:
+            st = _ah.setdefault((region, house), {"at": 0, "prices": {}, "hist": []})
+            st["hist"] = [h for h in st["hist"] if now - h[0] < AH_KEEP] + [[now, {str(k): int(v[0]) for k, v in prices.items()}]]
+            st["prices"], st["at"] = {str(k): [int(v[0]), v[1]] for k, v in prices.items()}, now
+            body = json.dumps(st)
+        with open(ah_file(region, house) + ".tmp", "w") as f:
+            f.write(body)
+        os.replace(ah_file(region, house) + ".tmp", ah_file(region, house))
+    except Exception:
+        pass   # keep what we have; the next request tries again
+    finally:
+        with _lock:
+            _ah_busy.discard((region, house))
+
+
+def ah_state(region, house):
+    """The latest snapshot (loading it, or starting a refresh, as needed)."""
+    key = (region, house)
+    with _lock:
+        st = _ah.get(key)
+    if st is None and os.path.exists(ah_file(region, house)):
+        try:
+            with open(ah_file(region, house)) as f:
+                st = json.load(f)
+            with _lock:
+                _ah[key] = st
+        except (OSError, ValueError):
+            st = None
+    if st is None or time.time() - st["at"] > AH_TTL:
+        with _lock:
+            start = key not in _ah_busy
+            _ah_busy.add(key)
+        if start:
+            t = threading.Thread(target=ah_refresh, args=key, daemon=True)
+            t.start()
+            if st is None:
+                t.join(90)   # first time: wait for it
+                with _lock:
+                    st = _ah.get(key)
+    return st
+
+
+def ah_entry(st, iid):
+    p = st["prices"].get(str(iid))
+    if not p:
+        return None
+    # "Before": the snapshot nearest to a day ago, if we have one at least 6 hours old.
+    old = [h for h in st["hist"] if st["at"] - h[0] >= 6 * 3600]
+    prev = min(old, key=lambda h: abs(st["at"] - h[0] - 86400))[1].get(str(iid)) if old else None
+    return {"id": int(iid), "min": p[0], "n": p[1], "prev": prev}
+
+
+def item_info(region, iid=None, name=None):
+    """Name, quality and icon of an item, by id or exact name; remembered on disk."""
+    global _items
+    with _lock:
+        if _items is None:
+            try:
+                with open(ITEMS_FILE) as f:
+                    _items = json.load(f)
+            except (OSError, ValueError):
+                _items = {}
+        if iid is not None and str(iid) in _items:
+            return dict(_items[str(iid)], id=int(iid))
+        if name:
+            for k, v in _items.items():
+                if v["name"] and v["name"].lower() == name.lower():
+                    return dict(v, id=int(k))
+        miss = _item_miss.get(iid if iid is not None else name.lower())
+    if miss and time.time() - miss < 24 * 3600:
+        return None
+    try:
+        q = f"&id={int(iid)}&_pageSize=1" if iid is not None else "&name.en_US=" + urllib.parse.quote(name) + "&_pageSize=50"
+        res = api_get(region, "/data/wow/search/item", "static-forever", q).get("results") or []
+        pick = None
+        for r in res:
+            d = r.get("data") or {}
+            nm = (d.get("name") or {}).get("en_US", "")
+            if iid is not None or nm.lower() == name.lower():
+                pick = {"id": d.get("id") or iid, "name": nm, "quality": (d.get("quality") or {}).get("type", "")}
+                break
+        if not pick and iid is not None:
+            pick = {"id": int(iid), "name": "", "quality": ""}   # not in the search index: the icon may still exist
+        if not pick or not pick["id"]:
+            with _lock:
+                _item_miss[name.lower()] = time.time()
+            return None
+        try:
+            media = api_get(region, f"/data/wow/media/item/{pick['id']}", "static-forever")
+            pick["icon"] = next((a["value"] for a in media.get("assets") or [] if a.get("key") == "icon"), "")
+        except Exception:
+            pick["icon"] = ""
+        with _lock:
+            _items[str(pick["id"])] = {k: pick[k] for k in ("name", "quality", "icon")}
+            body = json.dumps(_items)
+        with open(ITEMS_FILE + ".tmp", "w") as f:
+            f.write(body)
+        os.replace(ITEMS_FILE + ".tmp", ITEMS_FILE)
+        return pick
+    except LookupError:
+        raise
+    except Exception:
+        return None
 
 
 def wow_guild(region, flavor, slug, realm):
@@ -398,6 +572,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self.wow_character(urllib.parse.parse_qs(url.query))
         if url.path == "/api/wow/guild":
             return self.wow_guild(urllib.parse.parse_qs(url.query))
+        if url.path in ("/api/wow/ah", "/api/wow/item"):
+            return self.wow_ah(urllib.parse.parse_qs(url.query), url.path.endswith("item"))
         if url.path in ("/api/wifi/status", "/api/wifi/scan"):
             if not NMCLI:
                 return self.send_json({"available": False, "networks": []})
@@ -490,6 +666,52 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self.send_json({"error": "no Blizzard API key (run setup_wow_key.py)"}, 503)
         except urllib.error.HTTPError as e:
             return self.send_json({"error": f"Blizzard said {e.code}"}, 404 if e.code == 404 else 502)
+        except Exception:
+            return self.send_json({"error": "Blizzard unreachable"}, 502)
+
+    def wow_ah(self, qs, item_only):
+        """/api/wow/ah?region=us&set=2&faction=alliance&ids=1,2,3&top=8   prices (WoW Forever only)
+           /api/wow/item?region=us&name=Runecloth                        one item, by exact name"""
+        q = lambda k, d="": qs.get(k, [d])[0]
+        region = q("region", "us")
+        if region not in WOW_REGIONS:
+            return self.send_json({"error": "bad parameters"}, 400)
+        try:
+            if item_only:
+                name = q("name").strip()
+                if not 2 <= len(name) <= 80:
+                    return self.send_json({"error": "bad parameters"}, 400)
+                info = item_info(region, name=name)
+                return self.send_json(info) if info else self.send_json({"error": "no such item"}, 404)
+            faction = {"alliance": "ALLIANCE", "horde": "HORDE"}.get(q("faction", "alliance").lower(), "NEUTRAL")
+            if not re.fullmatch(r"[1-9]", q("set", "2")) or not re.fullmatch(r"(\d{1,7}(,\d{1,7}){0,79})?", q("ids")) \
+                    or not re.fullmatch(r"\d{1,2}", q("top", "0")):
+                return self.send_json({"error": "bad parameters"}, 400)
+            houses = ah_houses(region)[faction]
+            n = int(q("set", "2"))
+            if n > len(houses):
+                return self.send_json({"error": "no such auction house"}, 404)
+            st = ah_state(region, houses[n - 1])
+            if not st or not st["prices"]:
+                return self.send_json({"error": "no auction data yet"}, 503)
+            named = lambda e: dict(e, **{k: v for k, v in (item_info(region, iid=e["id"]) or {}).items() if k != "id"})
+            items = [named(e) for e in (ah_entry(st, i) for i in q("ids").split(",") if i) if e]
+            # Dearest items: several listings (one silly price doesn't count), and a known name.
+            top, want = [], int(q("top", "0"))
+            if want:
+                dear = sorted((k for k, v in st["prices"].items() if v[1] >= 5), key=lambda k: -st["prices"][k][0])
+                for k in dear[:want * 3]:
+                    e = named(ah_entry(st, k))
+                    if e.get("name"):
+                        top.append(e)
+                    if len(top) >= want:
+                        break
+            return self.send_json({"at": int(st["at"] * 1000), "house": houses[n - 1], "kinds": len(st["prices"]),
+                                   "sets": len(houses), "items": items, "top": top})
+        except LookupError:
+            return self.send_json({"error": "no Blizzard API key (run setup_wow_key.py)"}, 503)
+        except urllib.error.HTTPError as e:
+            return self.send_json({"error": f"Blizzard said {e.code}"}, 502)
         except Exception:
             return self.send_json({"error": "Blizzard unreachable"}, 502)
 

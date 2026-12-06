@@ -132,8 +132,8 @@ A new widget is one entry in `WIDGETS` in `app.js`:
 
 Press and hold anywhere, then tap **⚙ Settings**. Seven tabs:
 
-* **Display:** layout, games, 12/24-hour clock, °F/°C, ticker speed, edit the
-  watchlist.
+* **Display:** layout, games, 12/24-hour clock, °F/°C, ticker speed, GE and
+  auction prices on/off, edit the GE watchlist.
 * **Pages:** how long each animation and info page stays up, how often info
   pages come round, and which info pages are shown.
 * **Night:** on/off, start and end times, dim clock / dimmed / black,
@@ -141,7 +141,8 @@ Press and hold anywhere, then tap **⚙ Settings**. Seven tabs:
 * **Player:** OSRS player, WoW characters and which one is shown, WoW region,
   clan, and weather location (search a town with
   [Open-Meteo geocoding](https://open-meteo.com/en/docs/geocoding-api) and pick one).
-* **WoW:** the drop hunt list (see Drop hunt).
+* **WoW:** the drop hunt list (see Drop hunt) and which auction house set the
+  ticker reads.
 * **Sports:** favourite teams. **+ Add team** picks a league (NFL, NBA, MLB,
   NHL, MLS, WNBA, Premier League, college football and basketball) and filters
   its teams by name.
@@ -358,6 +359,38 @@ Limits:
   character whose owner has data sharing off (see Armory fallback). The page
   says so and shows "?" until it's turned on.
 - In `config.js` the list is `wow.drops`.
+
+#### Auction house prices
+
+The price ticker also carries WoW auction house prices (WoW Forever only),
+after the GE items and marked **AH**. In this order:
+
+1. **Wanted:** the drops on his hunt list, with the cheapest one for sale, or
+   "none for sale".
+2. **Worn:** what his characters are wearing that is on sale right now (up to
+   six, dearest first). For "of the Bear"-style items the price is for any
+   version of the item.
+3. **The dearest items** on the auction house that have at least five listings
+   (so one silly price doesn't count).
+
+How it works:
+
+- Blizzard publishes every listing about once an hour. `server.py` downloads
+  his faction's auction house (about 20 MB), keeps the cheapest buyout per item,
+  and saves it in `cache/`. The download happens in the background.
+- The ▲▼ change compares with the snapshot from about a day ago, so it appears
+  once the display has been running for six hours or more.
+- Prices are per single item, in gold / silver / copper.
+
+Settings:
+
+- **⚙ Settings → Display:** "GE prices (OSRS)" and "Auction prices (WoW)" turn
+  each half of the ticker on or off. A single-game mode shows only that game's
+  prices.
+- **⚙ Settings → WoW → Auction house:** which set of auction houses to read.
+  Each kind of world (Normal, PvP, Roleplay…) has its own set and Blizzard
+  doesn't label them. Set 2 is a best guess for "Normal": **check one price
+  against the game, and try another set if it's off.**
 
 ### Sports
 

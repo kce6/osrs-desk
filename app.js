@@ -1030,20 +1030,98 @@
     return `<span class="tk">${img(it.icon)}<span class="tn">${it.name}</span><span class="tp">${price ? gp(price) : "—"}</span>${chg}</span>`;
   }
 
+  /* ---------------- WoW auction house prices (same ticker) ----------------
+     Cheapest buyout per item from Blizzard's hourly auction snapshot (server.py /api/wow/ah).
+     Shown, in this order: the drops he's hunting (if anyone is selling one), what his
+     characters are wearing that is on sale, then the dearest items on the auction house.
+  */
+  const ah = { at: 0, list: [] };
+  const gold = (c) => {
+    const g = c / 10000;
+    return g >= 100 ? `${fmt(Math.round(g))}g` : g >= 1 ? `${Math.floor(g)}g ${Math.floor((c % 10000) / 100)}s`
+      : c >= 100 ? `${Math.floor(c / 100)}s ${c % 100}c` : `${c}c`;
+  };
+  const ahWanted = () => C.ticker.ah !== false && C.wow && C.wow.flavor === "forever";
+  // A tracked drop's item id, looked up by name once and remembered (0 = Blizzard doesn't know it).
+  async function dropItemId(name) {
+    const known = seenGet("wowItemIds") || {}, k = norm(name);
+    if (k in known && (known[k].id || Date.now() - known[k].at < 86400000)) return known[k];
+    let hit = { id: 0, at: Date.now() };
+    try {
+      const r = await fetch(`/api/wow/item?${new URLSearchParams({ region: C.wow.region, name })}`);
+      if (r.ok) { const j = await r.json(); hit = { id: j.id, quality: j.quality, icon: j.icon, at: Date.now() }; }
+      else if (r.status !== 404) return hit;   // couldn't ask: try again next time
+    } catch (e) { return hit; }
+    known[k] = hit;
+    localStorage.setItem("wowItemIds", JSON.stringify(known));
+    return hit;
+  }
+  async function loadAh() {
+    if (!ahWanted()) return;
+    if (LOCAL_FILE) { ah.list = window.SAMPLE_AH || []; ah.at = Date.now(); return updateWidgets(); }
+    const c = wowChar();
+    if (!c) return;
+    try {
+      const gear = {};
+      loadedStates().forEach((st) => ((st.gear && st.gear.equipped_items) || []).forEach((i) => {
+        const id = (i.item && i.item.id) || i.id;
+        if (id) gear[id] = i;
+      }));
+      const drops = [];
+      for (const d of wowDrops()) drops.push({ ...d, ...(await dropItemId(d.item)) });
+      const ids = [...new Set([...drops.map((d) => d.id).filter(Boolean), ...Object.keys(gear).map(Number)])].slice(0, 80);
+      const qs = new URLSearchParams({ region: C.wow.region, set: C.wow.ahSet || 2, faction: c.faction.toLowerCase(), ids: ids.join(","), top: 8 });
+      const r = await fetch(`/api/wow/ah?${qs}`);
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const j = await r.json();
+      const byId = {};
+      j.items.forEach((e) => { byId[e.id] = e; });
+      const list = [], seen = new Set();
+      const add = (e, tag) => { if (!seen.has(e.id || e.name)) { seen.add(e.id || e.name); list.push({ ...e, tag }); } };
+      drops.forEach((d) => add({ quality: d.quality || "EPIC", icon: d.icon, ...(byId[d.id] || {}), id: d.id, name: d.item }, "wanted"));
+      Object.entries(gear).filter(([id]) => byId[id]).map(([id, i]) => ({ ...byId[id], name: i.name || byId[id].name, quality: (i.quality && i.quality.type) || byId[id].quality }))
+        .sort((a, b) => b.min - a.min).slice(0, 6).forEach((e) => add(e, "worn"));
+      j.top.forEach((e) => add(e, ""));
+      ah.list = list; ah.at = j.at;
+      updateWidgets();
+    } catch (e) {
+      console.warn("Auction house load failed:", e.message);   // keep the last prices
+    }
+  }
+  function ahItemHtml(e) {
+    let chg = "";
+    if (e.min && e.prev) {
+      const pct = (e.min - e.prev) / e.prev * 100;
+      const cls = pct > 0.05 ? "up" : pct < -0.05 ? "down" : "flat";
+      chg = `<span class="chg ${cls}">${pct > 0.05 ? "▲" : pct < -0.05 ? "▼" : "•"} ${Math.abs(pct).toFixed(1)}%</span>`;
+    }
+    return `<span class="tk">${e.icon ? `<img class="wi" src="${esc(e.icon)}" alt="" onerror="this.remove()">` : ""}<span class="tn" style="color:${QUALITY[e.quality] || "#fff"}">${esc(e.name || "")}</span>${
+      e.tag ? `<span class="tt">${e.tag}</span>` : ""}<span class="tp">${e.min ? gold(e.min) : `<span class="dim">none for sale</span>`}</span>${chg}</span>`;
+  }
+
+  // One ticker for both games: GE prices, then auction house prices. Each can be turned
+  // off (Settings → Display), and a single-game mode shows only that game's prices.
   WIDGETS.ticker = {
-    title: "GE ticker",
+    title: "Price ticker",
     html() {
-      if (!ge.items) return `<div class="w-ticker"><span class="ge-tag">GE</span><span class="dim">Loading prices…</span></div>`;
-      if (!ge.watch.length) return `<div class="w-ticker"><span class="ge-tag">GE</span><span class="dim">Tap to add items to watch</span></div>`;
-      const items = ge.watch.map(tickerItemHtml).join("");
+      const mode = gameMode();
+      const showGe = C.ticker.ge !== false && mode !== "wow", showAh = ahWanted() && mode !== "osrs";
+      const tag = (k, cls = "") => `<span class="ge-tag ${k === "AH" ? "ah" : ""} ${cls}">${k}</span>`;
+      const box = (inner) => `<div class="w-ticker">${inner}</div>`;
+      if (!showGe && !showAh) return box(`<span class="dim">Prices are turned off (⚙ Settings → Display)</span>`);
+      const geHtml = showGe && ge.items ? ge.watch.map(tickerItemHtml) : [];
+      const ahHtml = showAh ? ah.list.map(ahItemHtml) : [];
+      const only = showGe && showAh ? "" : showGe ? "GE" : "AH";
+      if (!geHtml.length && !ahHtml.length) {
+        return box(`${tag(only || "GE")}<span class="dim">${showGe && ge.items ? "Tap to add items to watch" : "Loading prices…"}</span>`);
+      }
+      const items = only ? [...geHtml, ...ahHtml].join("")
+        : (geHtml.length ? tag("GE", "in") + geHtml.join("") : "") + (ahHtml.length ? tag("AH", "in") + ahHtml.join("") : "");
       // Continuous scroll: the negative delay keeps the position steady across re-renders.
-      const dur = Math.max(20, ge.watch.length * C.ticker.secondsPerItem);
+      const dur = Math.max(20, (geHtml.length + ahHtml.length) * C.ticker.secondsPerItem);
       const delay = ((Date.now() / 1000) % dur).toFixed(1);
-      return `
-        <div class="w-ticker">
-          <span class="ge-tag">GE</span>
-          <div class="tk-window"><div class="tk-track" style="animation-duration:${dur}s;animation-delay:-${delay}s">${items}${items}</div></div>
-        </div>`;
+      return box(`${only ? tag(only) : ""}
+          <div class="tk-window"><div class="tk-track" style="animation-duration:${dur}s;animation-delay:-${delay}s">${items}${items}</div></div>`);
     },
   };
 
@@ -1411,6 +1489,7 @@
     for (let i = 0; i < names.length; i++) await loadWowChar(names[i], i);   // one at a time: go easy on Blizzard
     pickWowActive();
     dropNews();
+    loadAh();   // prices for what he's wearing and hunting (the server keeps an hourly snapshot)
     if (settingsOpen && !textEdit && (sTab === 3 || sTab === 6)) renderSettings();   // levels in the WoW characters list
     if (wowJump && gameMode() !== "osrs" && !FORCED) queue.unshift({ type: wowJump });   // a first kill or new epic
     wowJump = null;
@@ -1997,7 +2076,9 @@
     { tab: 0, label: "Clock", path: "clock24", type: "choice", options: [[false, "12-hour"], [true, "24-hour"]] },
     { tab: 0, label: "Temperature", path: "units", type: "choice", options: [["fahrenheit", "°F"], ["celsius", "°C"]] },
     { tab: 0, label: "Ticker speed", path: "ticker.secondsPerItem", type: "step", min: 2, max: 20, step: 1, fmt: (v) => `${v} s per item` },
-    { tab: 0, label: "Ticker items", type: "run", text: "Edit watchlist…", run: () => { closeSettings(); openWatch(); } },
+    { tab: 0, label: "GE prices (OSRS)", path: "ticker.ge", type: "choice", options: [[true, "On"], [false, "Off"]] },
+    { tab: 0, label: "Auction prices (WoW)", path: "ticker.ah", type: "choice", options: [[true, "On"], [false, "Off"]], after: () => loadAh() },
+    { tab: 0, label: "GE items", type: "run", text: "Edit watchlist…", run: () => { closeSettings(); openWatch(); } },
 
     { tab: 1, label: "Each animation", path: "sceneSeconds", type: "step", min: 4, max: 60, step: 2, fmt: (v) => `${v} seconds` },
     { tab: 1, label: "Info page every", path: "statsEvery", type: "step", min: 1, max: 23, step: 1, fmt: (v) => `${v} animation${v > 1 ? "s" : ""}` },
@@ -2019,7 +2100,11 @@
       options: () => [["recent", "Last played"], ["turns", "Take turns"], ...wowNames().map((n) => [n, n])],
       after: () => { pickWowActive(); queue = []; } },
     { tab: 3, label: "WoW region", path: "wow.region", type: "choice", options: [["us", "US/NA"], ["eu", "EU"], ["kr", "KR"], ["tw", "TW"]] },
-    { tab: 6, label: "Drop hunt", path: "wow.drops", type: "drops", after: () => updateWidgets() },
+    { tab: 6, label: "Drop hunt", path: "wow.drops", type: "drops", after: () => loadAh() },
+    { tab: 6, label: "Auction house", path: "wow.ahSet", type: "choice", options: [1, 2, 3, 4, 5].map((n) => [n, `Set ${n}`]),
+      after: () => { ah.list = []; loadAh(); } },
+    { tab: 6, label: "Which set?", type: "note",
+      text: "Each kind of world has its own auction houses and Blizzard doesn't label them. If the ticker's prices don't match the game, try another set." },
     { tab: 6, label: "Hidden kill counts?", type: "note",
       text: "Blizzard only shares boss kills if “Share my game data with community developers” is on, at account.blizzard.com/privacy." },
     { tab: 3, label: "Clan", path: "clan", type: "text", empty: "Biggest group", hint: "Part of the Wise Old Man group name. Empty = biggest group he's in." },

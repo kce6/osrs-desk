@@ -36,6 +36,8 @@ window.CONFIG = {
     ],
     refreshMinutes: 5,
     secondsPerItem: 6,        // scroll speed
+    ge: true,                 // OSRS Grand Exchange prices
+    ah: true,                 // WoW auction house prices (WoW Forever): hunted drops, worn gear, dearest items
   },
 
   // ---------------- Games ----------------
@@ -58,6 +60,9 @@ window.CONFIG = {
     // got: true to mark it as his (it's also spotted by itself when he equips or rides it).
     // e.g. { item: "Whitemane's Chapeau", boss: "High Inquisitor Whitemane", chance: 15 }
     drops: [],
+    // Which set of auction houses the ticker reads (1-5). Blizzard has one set per kind of
+    // world and doesn't label them: if prices don't match the game, try another (⚙ Settings → WoW).
+    ahSet: 2,
   },
 
   // ---------------- Sports ----------------
