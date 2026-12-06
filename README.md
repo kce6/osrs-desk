@@ -1,10 +1,14 @@
 # osrs-desk
 
 A Raspberry Pi desk display for a gamer: a clock, the local weather, favourite
-sports teams, and two games side by side. **Old School RuneScape** (live
-hiscores, skillcape emote animations for every 99, boss kills, GE prices,
-clan events) and **World of Warcraft** (character, level, gear and
-statistics from Blizzard's API). Show both, or tap to focus on one.
+sports teams, and two games side by side.
+
+- **Old School RuneScape:** live hiscores, skillcape emote animations for every
+  99, boss kills, GE prices, clan events.
+- **World of Warcraft:** characters, level, gear, statistics and raid progress
+  from Blizzard.
+
+Show both, or tap to focus on one.
 
 Built for a 1280×800 screen (Raspberry Pi 4 + 10.1" HDMI display), running
 full-screen in Chromium.
@@ -18,7 +22,7 @@ Chromium (kiosk)  ──►  server.py on localhost:8080
                          ├─ /wiki/<file>     → OSRS Wiki images, downloaded once and cached in ./cache
                          ├─ /api/prices/...  → OSRS Wiki real-time GE prices (cached)
                          ├─ /api/sports/...  → ESPN scores and schedules (cached)
-                         ├─ /api/wow/character → Blizzard WoW profile API (token + cache; key in secrets.json)
+                         ├─ /api/wow/character → Blizzard WoW profile API + Armory (token + cache; key in secrets.json)
                          └─ /api/wifi/...    → Wi-Fi status / scan / connect via nmcli
 Straight from the browser (both allow cross-origin requests, no API key):
   Open-Meteo        → weather, and place search in the settings menu
@@ -35,7 +39,7 @@ standard-library server.
 | `style.css` | The interface: a neutral dark theme; each game's pages keep its own colours |
 | `server.py` | Static files + the API proxies and caches (hiscores, wiki images, prices, sports, WoW, Wi-Fi) |
 | `setup_wow_key.py` | Saves a Blizzard API client ID/secret to `secrets.json` (never committed) |
-| `sample-data.js` | Preview data used only when `index.html` is opened directly as a file (the WoW part is made up) |
+| `sample-data.js` | Preview data used only when `index.html` is opened directly as a file (the WoW kills and gear are made up) |
 | `pi/` | systemd service and kiosk launcher for the Pi |
 
 ### Scenes
@@ -54,11 +58,13 @@ standard-library server.
     competition, and the clan boss-hours leaderboard.
   * **Sports:** each favourite team's record and standing, live score, last
     result and next two games with TV channel.
-* **WoW pages** (in "both" mode, one after every 3rd emote): the character's
-  portrait with level, progress to max level, item level, achievement points,
-  honorable kills and last played; **gear** coloured by item quality; and
-  **adventures** (statistics such as quests completed and deaths, plus
-  professions).
+* **WoW pages** (in "both" mode, one after every 3rd emote):
+  * **Portrait:** level, progress to max level, item level, achievement
+    points, honorable kills and last played.
+  * **Gear:** coloured by item quality.
+  * **Adventures:** statistics such as quests completed and deaths, plus
+    professions.
+  * **Raids:** a boss checklist per raid (once a boss is down).
 * Pages that need Wise Old Man are skipped if it can't be reached.
 * The page asks Wise Old Man to re-check the hiscores every 6 hours, since it
   only updates a player when someone asks.
@@ -74,21 +80,34 @@ The screen is a CSS grid of **slots**, each holding one **widget**:
 | `clock` | Time and date |
 | `weather` | Current weather, high/low |
 | `xp` | Total XP, XP today, overall rank |
+| `wow` | The WoW character (in single-game mode, that game's resets) |
 | `fav` | Most-killed boss |
 | `event` | Clan event countdown (live / next / last) |
 | `resets` | Daily and weekly reset countdowns |
 | `ticker` | Scrolling Grand Exchange prices with 24h change |
 | `sports` | Favourite teams: live scores first, then today's results and upcoming games |
 
-Four presets ship in `config.js` (`layouts`): **Classic**, **Mirrored**,
-**Cinema** (animations full-width, info strip on top) and **Dashboard**
-(animations in the middle, tiles on both sides). Add your own by copying one:
-`areas` is a `grid-template-areas`, `slots` maps each area letter to a widget.
+Four presets ship in `config.js` (`layouts`):
+
+- **Classic:** tiles on the left, animations on the right.
+- **Mirrored:** the same, flipped.
+- **Cinema:** animations full-width, an info strip on top.
+- **Dashboard:** animations in the middle, tiles on both sides.
+
+Add your own by copying one:
+
+- `areas` is a `grid-template-areas`.
+- `slots` maps each area letter to a widget.
 
 Every slot is a CSS size container, so widgets size themselves from the slot
-(`cqw`/`cqh` units and `@container` rules in `style.css`). That is what lets any
-widget go in any slot. A new widget is one entry in `WIDGETS` in `app.js`
-(`title`, `html()`, and `tick: true` if it should re-render every second).
+(`cqw`/`cqh` units and `@container` rules in `style.css`). That is what lets
+any widget go in any slot.
+
+A new widget is one entry in `WIDGETS` in `app.js`:
+
+- `title`
+- `html()`
+- `tick: true` if it should re-render every second
 
 **On the touchscreen:**
 
@@ -100,43 +119,67 @@ widget go in any slot. A new widget is one entry in `WIDGETS` in `app.js`
 | Tap the GE ticker | Watchlist: search items with the on-screen keyboard, tap to add, ✕ to remove |
 | Tap at night | Wake the screen for a couple of minutes |
 
-Keyboard: `←`/`→` layouts, `space` next scene, `e` edit mode, `g` watchlist, `s` settings, `Esc` exit.
+**Keyboard:**
+
+- `←` / `→`: layouts
+- `space`: next scene
+- `e`: edit mode
+- `g`: watchlist
+- `s`: settings
+- `Esc`: exit
 
 ### Settings menu
 
-Press and hold anywhere, then tap **⚙ Settings**. Four tabs:
+Press and hold anywhere, then tap **⚙ Settings**. Six tabs:
 
-* **Display:** layout, 12/24-hour clock, °F/°C, ticker speed, edit the watchlist
+* **Display:** layout, games, 12/24-hour clock, °F/°C, ticker speed, edit the
+  watchlist.
 * **Pages:** how long each animation and info page stays up, how often info
-  pages come round, and which info pages are shown
+  pages come round, and which info pages are shown.
 * **Night:** on/off, start and end times, dim clock / dimmed / black,
-  brightness, wake time, and a button to preview it
-* **Player:** player name, clan, and weather location (search a town with
-  [Open-Meteo geocoding](https://open-meteo.com/en/docs/geocoding-api) and pick one)
-* **Sports:** favourite teams; **+ Add team** picks a league (NFL, NBA, MLB,
+  brightness, wake time, and a button to preview it.
+* **Player:** OSRS player, WoW characters and which one is shown, WoW region,
+  clan, and weather location (search a town with
+  [Open-Meteo geocoding](https://open-meteo.com/en/docs/geocoding-api) and pick one).
+* **Sports:** favourite teams. **+ Add team** picks a league (NFL, NBA, MLB,
   NHL, MLS, WNBA, Premier League, college football and basketball) and filters
-  its teams by name
+  its teams by name.
+* **Wi-Fi:** the current network, and a picker to change it.
 
 Changes apply as you tap. Player, clan, place and units reload the page when
-you tap **Done**. Only the values that differ from `config.js` are saved, in
-localStorage (`osrsDeskSettings`), so `config.js` stays the defaults;
-**Reset to defaults** (tap twice) clears them. Adding a setting is one line in
-`SETTINGS` in `app.js`.
+you tap **Done**.
+
+Only the values that differ from `config.js` are saved, in localStorage
+(`osrsDeskSettings`), so `config.js` stays the defaults. **Reset to defaults**
+(tap twice) clears them.
+
+Adding a setting is one line in `SETTINGS` in `app.js`.
 
 ### GE ticker
 
-Prices come from the OSRS Wiki [real-time prices API](https://oldschool.runescape.wiki/w/RuneScape:Real-time_Prices)
+Prices come from the OSRS Wiki
+[real-time prices API](https://oldschool.runescape.wiki/w/RuneScape:Real-time_Prices)
 through `server.py` (`/api/prices/...`), which adds the descriptive User-Agent
-the wiki asks for and caches responses (item list 24 h, prices 1 min, history 10 min).
+the wiki asks for and caches responses:
+
+- Item list: 24 h
+- Prices: 1 min
+- History: 10 min
+
 The price shown is the middle of the current instant-buy and instant-sell
-prices; the change is against the hourly average from 24 hours earlier.
-The default watchlist is `ticker.items` in `config.js`; edits made on the
+prices. The change is against the hourly average from 24 hours earlier.
+
+The default watchlist is `ticker.items` in `config.js`. Edits made on the
 screen are saved in localStorage and take over from it.
 
 ### Games: OSRS, WoW or both
 
-`games` in `config.js` (or ⚙ Settings → Display, or the pill in the top-right
-corner of the big panel: tap to cycle **OSRS + WoW → OSRS → WoW**):
+Set by any of:
+
+- `games` in `config.js`
+- ⚙ Settings → Display
+- The pill in the top-right corner of the big panel: tap to cycle
+  **OSRS + WoW → OSRS → WoW**
 
 | Mode | Big panel | Blocks |
 |---|---|---|
@@ -150,8 +193,11 @@ the other one, and the pill hides while there's only one game.
 ### World of Warcraft
 
 Character data comes from Blizzard's official API, which needs a free client
-ID and secret: sign in at <https://develop.battle.net/access/clients>, create a
-client (any name, redirect URL `http://localhost`), then on the Pi run
+ID and secret:
+
+1. Sign in at <https://develop.battle.net/access/clients>.
+2. Create a client (any name, redirect URL `http://localhost`).
+3. On the Pi, run:
 
 ```sh
 cd ~/osrs-desk && python3 setup_wow_key.py    # paste the ID and secret (hidden)
@@ -159,77 +205,134 @@ systemctl --user restart osrs-desk
 ```
 
 The key is checked and saved to `secrets.json` (gitignored, never served by
-`server.py`), and `server.py` fetches and refreshes the access token itself.
-The characters are `wow` in `config.js` (or ⚙ Settings → Player):
-`characters` (a list), `show`, `region`, `flavor` and, for retail/Classic, `realm`.
+`server.py`). `server.py` fetches and refreshes the access token itself.
 
-**Several characters.** Add them under ⚙ Settings → Player → WoW characters
-(+ Add character, ✕ to remove). "WoW shows" picks which one the WoW pages use:
+The characters are `wow` in `config.js` (or ⚙ Settings → Player):
+
+- `characters`: a list of names, as shown in game
+- `show`: which one the WoW pages use (see below)
+- `region`: `us`, `eu`, `kr` or `tw`
+- `flavor`: `forever`, `retail`, `classic` or `progression`
+- `realm`: for retail and Classic only
+
+#### Several characters
+
+Add them under ⚙ Settings → Player → WoW characters (**+ Add character**, ✕
+to remove). "WoW shows" picks which one the WoW pages use:
 
 | WoW shows | The WoW pages show |
 |---|---|
-| Last played (default) | Whichever listed character Blizzard saw most recently (last login, or the Armory's last update). Switches by itself within about half an hour of Blizzard noticing he changed character (the display checks every 15 min; Armory data is cached 15 min), with a short "Now showing …" note. |
+| Last played (default) | Whichever listed character Blizzard saw most recently (last login, or the Armory's last update), with a short "Now showing …" note when it switches. |
 | Take turns | The next character at each WoW portrait page; its gear and stats pages follow. |
 | A name | Always that character. |
 
-Neither Blizzard's API nor the Armory says who is online right now, so "Last
-played" is the closest thing: it follows him a few minutes behind. Characters
-can't be listed from a BattleTag (that needs a Battle.net sign-in that expires
-daily), so each one is added by name.
+"Last played" switches by itself within about half an hour of Blizzard
+noticing he changed character:
 
-**WoW Forever** (`flavor: "forever"`) uses the `profile-forever-{region}`
-namespace with realm-less character paths (`/profile/wow/character/addy-daddie`:
-first and last name, lowercase, hyphenated). Blizzard hasn't documented Forever
-in its API docs yet; this follows what the community has found works. A
-character appears in the API from level 10, after logging out, and the
-portrait render can take some hours to show up (the page shows a placeholder
-until then). Statistics Blizzard hasn't counted yet are simply missing.
+- The display checks every 15 min.
+- Armory data is cached for 15 min.
+
+Neither Blizzard's API nor the Armory says who is online right now, so "Last
+played" is the closest thing.
+
+Characters can't be listed from a BattleTag (that needs a Battle.net sign-in
+that expires daily), so each one is added by name.
+
+#### WoW Forever
+
+`flavor: "forever"` uses:
+
+- Namespace: `profile-forever-{region}`
+- Character paths without a realm: `/profile/wow/character/addy-daddie`
+  (first and last name, lowercase, hyphenated)
+
+Blizzard hasn't documented Forever in its API docs yet; this follows what the
+community has found works.
+
+- A character appears in the API from level 10, after logging out.
+- The portrait render can take some hours to show up (the page shows a
+  placeholder until then).
+- Statistics Blizzard hasn't counted yet are simply missing.
+
+#### Armory fallback
 
 Some Forever characters (Addy Daddie among them, Dec 2026) get a 404 from the
-developer API even though the public WoW Armory shows them. For those,
-server.py falls back to the Armory character page, which embeds the profile
-as data: level, class, race, guild, portrait, gear, professions and
-honorable kills (no statistics). That page is not an API, so if Blizzard
-changes it the fallback stops and the "not found yet" message comes back.
+developer API even though the public WoW Armory shows them.
 
-**Raids.** The Raids page shows a card per raid with a boss checklist and a
-progress bar. It comes from the Armory's raid achievements ("Conqueror of the
-Wilds" lists every Hyjal Summit boss, and so on), so it works for characters
-the API skips. These achievements are **account-wide**, so the page shows the
-whole account's progress, not one character's. Raids and bosses are read from
-the data, so a raid Blizzard adds later appears by itself. The page joins the
-rotation once a boss is down. Preview it any time with `#scene=wowraids`.
-It can't show weekly lockouts: nothing publishes them.
+For those, `server.py` falls back to the Armory character page, which embeds
+the profile as data:
 
-When a boss is killed for the first time, the display shows "First kill: …!"
-and puts the Raids page on next. When a new epic or legendary item appears in
-a character's gear, it shows "New epic for …" and puts the gear page on next.
+- Level, class, race and guild
+- Portrait
+- Gear
+- Professions
+- Honorable kills
+- No statistics
+
+That page is not an API, so if Blizzard changes it the fallback stops and the
+"not found yet" message comes back.
+
+#### Raids
+
+The Raids page shows a card per raid with a boss checklist and a progress bar.
+It comes from the Armory's raid achievements ("Conqueror of the Wilds" lists
+every Hyjal Summit boss, and so on), so it works for characters the API skips.
+
+- **Account-wide:** these achievements cover the whole account, so the page
+  shows the account's progress, not one character's.
+- **New raids appear by themselves:** raids and bosses are read from the data.
+- **When it shows:** the page joins the rotation once a boss is down. Preview
+  it any time with `#scene=wowraids`.
+- **No weekly lockouts:** nothing publishes them.
+
+Notes on screen:
+
+- **"First kill: …!"** when a boss is killed for the first time. The Raids
+  page comes on next.
+- **"New epic for …"** when a new epic or legendary item appears in a
+  character's gear. The gear page comes on next.
+
 What has been seen is kept in the browser's storage, so the very first load
-only records and a reload doesn't repeat them. In Dec 2026 nobody had a raid
-kill yet, so what a finished achievement looks like on the Armory is a guess:
-server.py accepts the usual "done" markers. If kills don't tick once raids are
-out, that's the place to look (`DONE_KEYS` in server.py).
+only records, and a reload doesn't repeat them.
+
+In Dec 2026 nobody had a raid kill yet, so what a finished achievement looks
+like on the Armory is a guess: `server.py` accepts the usual "done" markers. If
+kills don't tick once raids are out, that's the place to look (`DONE_KEYS` in
+`server.py`).
 
 ### Sports
 
 Scores come from ESPN's public site API (`site.api.espn.com`, no key). It is
 not an official, documented API, so it could change without notice; all of it
-lives in the "sports" section of `app.js`. Each team's schedule is fetched every
-15 minutes and its team page (which carries the live score) every 10 minutes,
-or every 30 seconds while a game is on or about to start. Everything goes
-through `server.py` (ESPN doesn't reliably allow cross-origin requests), so
-sports don't load when `index.html` is opened as a file.
+lives in the "sports" section of `app.js`.
+
+How often it checks:
+
+- Each team's schedule: every 15 minutes
+- Each team's page (which carries the live score): every 10 minutes, or every
+  30 seconds while a game is on or about to start
+
+Everything goes through `server.py` (ESPN doesn't reliably allow cross-origin
+requests), so sports don't load when `index.html` is opened as a file.
+
 The default teams are in `sports.teams` in `config.js`.
 
 ### Night mode
 
-`night` in `config.js`: between `start` and `end` the screen shows a dim clock
-(`mode: "clock"`), dims everything (`"dim"`) or goes black (`"off"`). A tap
-wakes it for `wakeMinutes`. The backlight stays on; for a truly dark screen
-use the monitor's own brightness, or turn the HDMI output off with `wlr-randr`
-from a cron job.
+`night` in `config.js`: between `start` and `end` the screen does one of:
+
+- `mode: "clock"`: shows a dim clock
+- `mode: "dim"`: dims everything
+- `mode: "off"`: goes black
+
+A tap wakes it for `wakeMinutes`.
+
+The backlight stays on. For a truly dark screen, use the monitor's own
+brightness, or turn the HDMI output off with `wlr-randr` from a cron job.
+
 Choices are saved in the browser's localStorage on the Pi, per layout.
-Preview any layout with `index.html#layout=cinema` (add `&edit=1` for edit mode).
+Preview any layout with `index.html#layout=cinema` (add `&edit=1` for edit
+mode).
 
 ### Ideas not built yet
 
@@ -239,22 +342,30 @@ Preview any layout with `index.html#layout=cinema` (add `&edit=1` for edit mode)
   to listen on the LAN instead of `127.0.0.1`).
 * **Collection log page:** sync it to TempleOSRS with their RuneLite plugin,
   then read `templeosrs.com/api/collection-log/...`.
-* Quests / diaries / combat achievements: the WikiSync API exists, but the
+* **Quests / diaries / combat achievements:** the WikiSync API exists, but the
   wiki asks third-party projects not to build on it.
-* More widgets: OSRS news headlines, "on this day" milestones from Wise Old Man.
-* A nightly `git pull` so pushed changes show up on their own.
+* **More widgets:** OSRS news headlines, "on this day" milestones from Wise
+  Old Man.
+* **Auto-update:** a nightly `git pull` so pushed changes show up on their own.
 
 ## Change things
 
 Most things can be changed from the on-screen settings menu. Everything else
-is in `config.js`: edit it and reload. Settings changed on the screen win over
-`config.js` until they are reset.
+is in `config.js`: edit it and reload.
+
+Settings changed on the screen win over `config.js` until they are reset.
 
 Preview a single scene on any computer by opening `index.html` directly (uses
 the sample data), optionally with a hash:
-`index.html#scene=stats`, `#scene=gains`, `#scene=pets`, `#scene=clan`, `#scene=sports`,
-`#scene=max`, `#scene=Mining`, `#scene=wow`, `#scene=wowgear`, `#scene=wowstats`,
-`#games=wow`, `#settings=1&tab=2`, `#wifi=1`, `#night=1` (or `#night=0`).
+
+- OSRS: `#scene=max`, `#scene=Mining`, `#scene=stats`, `#scene=gains`,
+  `#scene=pets`, `#scene=clan`
+- WoW: `#scene=wow`, `#scene=wowgear`, `#scene=wowstats`, `#scene=wowraids`
+- Other pages: `#scene=sports`
+- Game mode: `#games=wow`
+- Layout: `#layout=cinema` (add `&edit=1` for edit mode)
+- Menus: `#settings=1&tab=2`, `#wifi=1`
+- Night: `#night=1` (or `#night=0`)
 
 Run it with live data on any computer with Python 3:
 
@@ -291,24 +402,45 @@ sudo usermod -aG netdev "$USER"
 
 Reboot. To get out of kiosk mode, plug in a keyboard and press `Alt+F4`.
 
-**Wi-Fi:** if the Pi has no internet about 35 seconds after starting, the
-Wi-Fi screen opens by itself: tap the network, type the password on the
-on-screen keyboard (⇧ is caps lock, `#+=` has numbers and symbols), Connect.
-NetworkManager remembers it. A red "No internet" banner stays at the top while
-offline (tap it to come back), and ⚙ Settings → Wi-Fi changes network later.
-`server.py` does this with `nmcli` (`/api/wifi/status`, `/scan`, `/connect`;
-connect only accepts requests from the dashboard itself). A failed password
-doesn't leave a broken saved network behind. Hidden networks: plug in a
-keyboard and run `sudo nmtui`.
+### Wi-Fi
 
-**Updating:** `cd ~/osrs-desk && git pull`, then reboot (or
-`systemctl --user restart osrs-desk` and press `F5`).
+If the Pi has no internet about 35 seconds after starting, the Wi-Fi screen
+opens by itself:
+
+1. Tap the network.
+2. Type the password on the on-screen keyboard (⇧ is caps lock, `#+=` has
+   numbers and symbols).
+3. Tap **Connect**. NetworkManager remembers it.
+
+While offline, a red "No internet" banner stays at the top (tap it to come
+back). ⚙ Settings → Wi-Fi changes network later.
+
+How it works:
+
+- `server.py` uses `nmcli`: `/api/wifi/status`, `/scan`, `/connect`.
+- Connect only accepts requests from the dashboard itself.
+- A failed password doesn't leave a broken saved network behind.
+- NetworkManager can say "connected (local only)" when its own internet check
+  is off or blocked, so `server.py` confirms with a quick connection before
+  calling it offline.
+
+Hidden networks: plug in a keyboard and run `sudo nmtui`.
+
+### Updating
+
+```sh
+cd ~/osrs-desk && git pull
+```
+
+Then reboot (or `systemctl --user restart osrs-desk` and press `F5`).
 
 ## Credits
 
-Old School RuneScape and its artwork are © Jagex Ltd. This project is not
-affiliated with Jagex. Images are loaded at runtime from the
-[OSRS Wiki](https://oldschool.runescape.wiki/) and are not part of this
-repository. World of Warcraft is © Blizzard Entertainment; character data
-and renders come from Blizzard's API at runtime. This project is not
-affiliated with Blizzard. Weather by [Open-Meteo](https://open-meteo.com/).
+- Old School RuneScape and its artwork are © Jagex Ltd. This project is not
+  affiliated with Jagex. Images are loaded at runtime from the
+  [OSRS Wiki](https://oldschool.runescape.wiki/) and are not part of this
+  repository.
+- World of Warcraft is © Blizzard Entertainment. Character data and renders
+  come from Blizzard's API and the WoW Armory at runtime. This project is not
+  affiliated with Blizzard.
+- Weather by [Open-Meteo](https://open-meteo.com/).
