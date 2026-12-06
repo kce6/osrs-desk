@@ -10,6 +10,9 @@ The display's "Add drop" picker reads that file: pick a boss, see what it drops,
   - a folder that holds AtlasLootClassic_DungeonsAndRaids (WoW's Interface/AddOns folder,
     or the unpacked zip).
 
+server.py does this by itself once a day (it downloads the newest release from CurseForge);
+run it by hand only to build from a copy you already have.
+
 Only the addon's data is read (as text; nothing in it is run). AtlasLoot is GPLv2, so the
 file this writes stays in cache/ (not in git): don't publish it without its licence.
 """
@@ -126,12 +129,12 @@ def parse_droprates(text):
     return rates
 
 
-def main():
-    if len(sys.argv) != 2:
-        sys.exit(__doc__)
-    mod = read_module(sys.argv[1])
+def build(src, out_path=OUT, meta=None, min_bosses=0):
+    """Convert the addon at `src` and write `out_path`; returns the counts.
+    Raises ValueError (and writes nothing) if the data isn't there or has fewer than min_bosses."""
+    mod = read_module(src)
     if "data.lua" not in mod:
-        sys.exit(f"Couldn't find {MODULE}/data.lua in {sys.argv[1]}")
+        raise ValueError(f"Couldn't find {MODULE}/data.lua in {src}")
     rates = parse_droprates(mod.get("droprate.lua", ""))
     seen, out = set(), []
     for f in FILES:
@@ -153,13 +156,27 @@ def main():
                 out.append({"name": name, "raid": inst["raid"], "bosses": bosses})
     tocs = sorted((n for n in mod if n.endswith(".toc")), key=lambda n: "Forever" not in n)   # the Forever one first
     version = next((l.split(":", 1)[1].strip() for n in tocs for l in mod[n].splitlines() if l.startswith("## Version:")), "")
-    os.makedirs(os.path.dirname(OUT), exist_ok=True)
-    with open(OUT, "w", encoding="utf-8") as fh:
-        json.dump({"source": "AtlasLoot Classic (GPLv2)", "version": version, "instances": out}, fh, ensure_ascii=False)
     nb = sum(len(i["bosses"]) for i in out)
     ni = sum(len(b["items"]) for i in out for b in i["bosses"])
     nc = sum(1 for i in out for b in i["bosses"] for it in b["items"] if "chance" in it)
-    print(f"{len(out)} instances, {nb} bosses, {ni} drops ({nc} with a drop chance) -> {OUT}")
+    if nb < max(1, min_bosses):
+        raise ValueError(f"only {nb} bosses found (expected at least {min_bosses}): the addon's format may have changed")
+    os.makedirs(os.path.dirname(out_path), exist_ok=True)
+    with open(out_path + ".tmp", "w", encoding="utf-8") as fh:
+        json.dump({"source": "AtlasLoot Classic (GPLv2)", "version": version, "bosses": nb, "drops": ni,
+                   **(meta or {}), "instances": out}, fh, ensure_ascii=False)
+    os.replace(out_path + ".tmp", out_path)
+    return {"instances": len(out), "bosses": nb, "drops": ni, "chances": nc, "version": version}
+
+
+def main():
+    if len(sys.argv) != 2:
+        sys.exit(__doc__)
+    try:
+        n = build(sys.argv[1])
+    except ValueError as e:
+        sys.exit(str(e))
+    print(f"{n['instances']} instances, {n['bosses']} bosses, {n['drops']} drops ({n['chances']} with a drop chance) -> {OUT}")
 
 
 if __name__ == "__main__":

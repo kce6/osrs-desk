@@ -346,14 +346,24 @@ pet odds page. Set them up in **⚙ Settings → WoW → + Add drop**:
 [AtlasLoot Classic Forever](https://www.curseforge.com/wow/addons/atlasloot-forever)
 addon: every dungeon and raid boss, rares and trash, with drop chances for
 about 6 in 10 items (the ones that exist in classic WoW; Forever's new items
-have none yet). Build the file once, and again whenever the addon updates:
+have none yet).
 
-```
-python3 tools/atlasloot_loot.py "<AtlasLoot zip, or WoW's Interface/AddOns folder>"
-```
+**They update by themselves.** When `server.py` starts, and once a day after
+that, it asks CurseForge for the addon's newest WoW Forever release. If it is
+newer than the one the lists were built from, the server downloads it (about
+2 MB), rebuilds `cache/wow_loot.json` and deletes the download. So a fresh Pi
+gets its loot lists on first start, with nothing to copy over.
 
-- It writes `cache/wow_loot.json`. Copy that file to the Pi's `cache/` folder
-  too, or run the same command there.
+- **⚙ Settings → WoW → Loot lists** shows the addon version in use and when it
+  last checked.
+- If a check fails (no internet yet, CurseForge down), the lists it has are
+  kept and it tries again in 15 minutes.
+- If a new release converts to far fewer bosses than before (the addon's
+  format changed), the old lists are kept. That is the place to look if the
+  version stops moving: `tools/atlasloot_loot.py`.
+- To switch the check off, start the server with `OSRS_NO_LOOT_UPDATE=1`.
+- To build from a copy you already have instead:
+  `python3 tools/atlasloot_loot.py "<AtlasLoot zip, or WoW's Interface/AddOns folder>"`
 - AtlasLoot is GPLv2, so the file stays out of git. Only the converter is in
   this repo, and it reads the addon as text without running it.
 - Without the file the picker still works: the boss list is his own kills and

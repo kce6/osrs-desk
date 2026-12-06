@@ -28,6 +28,7 @@ import re
 import shutil
 import socket
 import subprocess
+import sys
 import threading
 import time
 import urllib.error
@@ -406,6 +407,73 @@ def wow_guild(region, flavor, slug, realm):
     return out
 
 
+# Boss loot lists for the drop picker come from the AtlasLoot Classic Forever addon
+# (tools/atlasloot_loot.py converts it). Once a day, and at start-up, we look on CurseForge
+# for a newer release, download it and rebuild cache/wow_loot.json. If anything looks wrong
+# (no network, a changed format, far fewer bosses) the lists we have are kept.
+# Set OSRS_NO_LOOT_UPDATE=1 to switch the check off.
+LOOT_FILE = os.path.join(CACHE, "wow_loot.json")
+LOOT_MOD = 1422985                    # CurseForge project id of "AtlasLoot Classic Forever"
+LOOT_FILES_URL = f"https://www.curseforge.com/api/v1/mods/{LOOT_MOD}/files"
+LOOT_FOREVER = 88568                  # CurseForge's game-version id for WoW Forever
+LOOT_EVERY = 24 * 3600
+LOOT_MAX_ZIP = 30 * 1024 * 1024
+_loot_status = {"checked": 0, "error": ""}
+
+
+def loot_meta():
+    try:
+        with open(LOOT_FILE, encoding="utf-8") as f:
+            head = f.read(600)        # the small fields come first, before "instances"
+        return {k: (m.group(1) or m.group(2)) for k in ("version", "file_id", "file_name", "built", "bosses", "drops")
+                for m in [re.search(rf'"{k}": (?:"([^"]*)"|(\d+))', head)] if m}
+    except OSError:
+        return {}
+
+
+def loot_update():
+    """One check: is there a newer release than the one our lists were built from?"""
+    _loot_status["checked"] = time.time()
+    try:
+        files = json.loads(fetch(LOOT_FILES_URL + "?pageIndex=0&pageSize=20&sort=dateCreated&sortDescending=true", 30)).get("data") or []
+        ok = [f for f in files if f.get("releaseType") == 1 and LOOT_FOREVER in (f.get("gameVersionTypeIds") or [])]
+        if not ok:
+            raise ValueError("no Forever release listed")
+        newest, have = ok[0], loot_meta()
+        if str(newest["id"]) == str(have.get("file_id")):
+            _loot_status["error"] = ""
+            return
+        if not 0 < (newest.get("fileLength") or 0) <= LOOT_MAX_ZIP:
+            raise ValueError("unexpected file size")
+        req = urllib.request.Request(f"{LOOT_FILES_URL}/{int(newest['id'])}/download", headers={"User-Agent": UA})
+        with urllib.request.urlopen(req, timeout=120) as r:
+            body = r.read(LOOT_MAX_ZIP + 1)
+        if len(body) > LOOT_MAX_ZIP or body[:2] != b"PK":
+            raise ValueError("download isn't the addon's zip")
+        zpath = os.path.join(CACHE, "atlasloot.zip")
+        with open(zpath, "wb") as f:
+            f.write(body)
+        sys.path.insert(0, os.path.join(ROOT, "tools"))
+        try:
+            import atlasloot_loot
+        finally:
+            sys.path.pop(0)
+        # Far fewer bosses than before means the addon's format changed: keep the old lists.
+        atlasloot_loot.build(zpath, LOOT_FILE, min_bosses=max(100, int(have.get("bosses") or 0) // 2),
+                             meta={"file_id": newest["id"], "file_name": newest.get("displayName") or newest.get("fileName") or "",
+                                   "built": int(time.time() * 1000)})
+        os.remove(zpath)
+        _loot_status["error"] = ""
+    except Exception as e:
+        _loot_status["error"] = str(e)[:160]
+
+
+def loot_loop():
+    while True:
+        loot_update()
+        time.sleep(900 if _loot_status["error"] else LOOT_EVERY)   # e.g. no Wi-Fi yet at start-up: try again soon
+
+
 def armory_part(c, part):
     """The Armory's character data, reshaped like the developer API's response for `part`."""
     named = lambda k: {"name": c[k].get("name", "")} if isinstance(c.get(k), dict) else None
@@ -574,9 +642,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self.wow_character(urllib.parse.parse_qs(url.query))
         if url.path == "/api/wow/guild":
             return self.wow_guild(urllib.parse.parse_qs(url.query))
+        if url.path == "/api/wow/loot/status":
+            return self.send_json(dict(loot_meta(), checked=int(_loot_status["checked"] * 1000), error=_loot_status["error"],
+                                       auto=not os.environ.get("OSRS_NO_LOOT_UPDATE")))
         if url.path == "/api/wow/loot":   # boss -> drops, built by tools/atlasloot_loot.py
             try:
-                with open(os.path.join(CACHE, "wow_loot.json"), "rb") as f:
+                with open(LOOT_FILE, "rb") as f:
                     return self.send_bytes(f.read(), "application/json")
             except OSError:
                 return self.send_json({"error": "no loot lists (run tools/atlasloot_loot.py)"}, 404)
@@ -824,6 +895,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    if not os.environ.get("OSRS_NO_LOOT_UPDATE"):
+        threading.Thread(target=loot_loop, daemon=True).start()
     server = http.server.ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
     print(f"OSRS desk display on http://localhost:{PORT}")
     server.serve_forever()

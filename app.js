@@ -2101,6 +2101,7 @@
       after: () => { pickWowActive(); queue = []; } },
     { tab: 3, label: "WoW region", path: "wow.region", type: "choice", options: [["us", "US/NA"], ["eu", "EU"], ["kr", "KR"], ["tw", "TW"]] },
     { tab: 6, label: "Drop hunt", path: "wow.drops", type: "drops", after: () => loadAh() },
+    { tab: 6, label: "Loot lists", type: "note", text: () => lootStatusText() },
     { tab: 6, label: "Auction house", path: "wow.ahSet", type: "choice", options: [1, 2, 3, 4, 5].map((n) => [n, `Set ${n}`]),
       after: () => { ah.list = []; loadAh(); } },
     { tab: 6, label: "Which set?", type: "note",
@@ -2160,7 +2161,7 @@
       case "run":
         return `<button data-s="run" data-n="${n}">${s.text}</button>`;
       case "note":
-        return `<span class="st-note dim">${s.text}</span>`;
+        return `<span class="st-note dim">${typeof s.text === "function" ? s.text() : s.text}</span>`;
       case "wifi":
         if (!wifi.available) return `<span class="st-val st-text dim">${LOCAL_FILE ? "Only on the Pi" : "Managed by the system (no NetworkManager)"}</span>`;
         return `<span class="st-val st-text">${wifi.ssid ? `${bars(wifi.signal)} ${esc(wifi.ssid)}` : `<span class="dim">Not connected</span>`}${wifi.online ? "" : ` <span class="sp-live">· no internet</span>`}</span>
@@ -2192,8 +2193,23 @@
   // without them, or for anything they lack, the item is typed and the chance picked by hand.
   const DROP_CHANCES = [0, 1, 2, 3, 5, 8, 10, 15, 20, 25, 33, 50];
   let wowLoot = null;   // null = not asked yet, [] = none
+  let lootStatus = null;
+  // "AtlasLoot 1.6.1 · 472 bosses · checked 2 h ago", for Settings → WoW.
+  async function loadLootStatus() {
+    if (LOCAL_FILE) return;
+    try { lootStatus = await (await fetch("/api/wow/loot/status")).json(); } catch (e) { /* keep the last one */ }
+    if (settingsOpen && !textEdit && sTab === 6) renderSettings();
+  }
+  function lootStatusText() {
+    const s = lootStatus;
+    if (!s) return LOCAL_FILE ? "Only on the Pi" : "Checking…";
+    if (!s.bosses) return `No loot lists yet${s.error ? ` (${esc(s.error)})` : s.auto ? ": downloading AtlasLoot…" : ""}`;
+    const name = (s.file_name || "").replace(/\.zip$/i, "").replace(/-\d{6}-\d+$/, "") || `AtlasLoot ${s.version || ""}`;
+    return `${esc(name)} · ${fmt(s.bosses)} bosses, ${fmt(s.drops)} drops<br>${
+      !s.auto ? "Automatic updates are off" : s.error ? `Last check failed (${esc(s.error)}); trying again soon`
+      : s.checked ? `Checked for a newer version ${ago(s.checked)} · checks once a day` : "Checks for a newer version once a day"}`;
+  }
   async function loadLoot() {
-    if (wowLoot) return;
     try {
       const r = LOCAL_FILE ? null : await fetch("/api/wow/loot");
       wowLoot = LOCAL_FILE ? (window.SAMPLE_LOOT || []) : r.ok ? (await r.json()).instances || [] : [];
@@ -2350,6 +2366,7 @@
     settingsOpen = true; textEdit = null; resetArmed = false;
     document.body.classList.add("setting");
     renderSettings();
+    if (sTab === 6) loadLootStatus();
     bumpIdle();
   }
 
@@ -2461,7 +2478,7 @@
     }
     switch (act) {
       case "close": return closeSettings();
-      case "tab": sTab = Number(btn.dataset.i); break;
+      case "tab": sTab = Number(btn.dataset.i); if (sTab === 6) loadLootStatus(); break;
       case "choice": sSet(s, sOptions(s)[Number(btn.dataset.o)][0]); break;
       case "check": {
         const val = sOptions(s)[Number(btn.dataset.o)][0];
