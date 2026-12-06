@@ -834,7 +834,7 @@
         <div class="tiles three">
           <div class="note"><div class="v">${expected.toFixed(1)}</div><div class="k">Pets expected by now</div></div>
           <div class="note"><div class="v">${past}</div><div class="k">Bosses past the drop rate</div></div>
-          <div class="note"><div class="v">${rows[0] ? (rows[0].x).toFixed(2) + "×" : "—"}</div><div class="k">Most kills vs. rate${rows[0] ? " · " + (SHORT[rows[0].name] || rows[0].name) : ""}</div></div>
+          <div class="note"><div class="v">${rows[0] ? (rows[0].x).toFixed(2) + "×" : "—"}</div><div class="k">Most kills vs. rate${rows[0] ? "<br>" + (SHORT[rows[0].name] || rows[0].name) : ""}</div></div>
         </div>
         <div class="pets">
           ${rows.slice(0, 8).map((r) => `
@@ -846,7 +846,7 @@
               <div class="pct">${r.x.toFixed(2)}×<small>${Math.round(r.p * 100)}% odds</small></div>
             </div>`).join("")}
         </div>
-        <div class="foot">“odds” = chance of at least one pet in that many kills. The hiscores don't show which pets he actually has.</div>
+        <div class="foot">“odds” = chance of at least one pet in that many kills.<br>The hiscores don't show which pets he actually has.</div>
       </div>`;
   }
 
@@ -1304,11 +1304,11 @@
               </div>` : "";
             const last = g.last ? `${line("Last", g.last, `${resultTag(g.last)}<b>${g.last.us.score}–${g.last.them.score}</b>`)}<span class="when">${shortDay(g.last.date)}</span></div>` : "";
             const next = g.next.filter((x) => x !== g.live).slice(0, g.live ? 1 : 2)
-              .map((x, i) => `${line(i ? "Then" : "Next", x)}<span class="when">${whenStr(x)}${x.tv ? ` · ${x.tv}` : ""}</span></div>`).join("");
+              .map((x, i) => `${line(i ? "Then" : "Next", x)}<span class="when">${whenStr(x)}${x.tv ? `<small>${x.tv}</small>` : ""}</span></div>`).join("");
             return `
               <div class="sp-card${g.live ? " is-live" : ""}" style="--team:#${t.color || "6e6150"}">
                 <div class="sp-head">${logoImg(t.logo, "sp-tlogo")}
-                  <div class="nm">${t.name}<small>${[t.record, t.standing].filter(Boolean).join(" · ")}</small></div>
+                  <div class="nm">${t.name}${[t.record, t.standing].filter(Boolean).map((x) => `<small>${x}</small>`).join("")}</div>
                   <span class="lg">${LEAGUES[t.league][1]}</span></div>
                 ${live}${last}${next || (g.live ? "" : `<div class="sp-line dim">No games scheduled</div>`)}
               </div>`;
@@ -1410,7 +1410,8 @@
       const fresh = seen ? kills.filter((k) => !seen.includes(k)) : [];
       if (fresh.length) {
         kill = true;
-        msgs.push(`First kill${fresh.length > 1 ? "s" : ""}: ${fresh.map((k) => k.split("|")[1]).join(", ")}!`);
+        const names = fresh.map((k) => k.split("|")[1]);
+        msgs.push(names.length > 1 ? `First kills!\n${names.map((n) => `• ${n}`).join("\n")}` : `First kill: ${names[0]}!`);
       }
       localStorage.setItem("wowRaidKills", JSON.stringify([...new Set([...(seen || []), ...kills])]));
     }
@@ -1421,12 +1422,13 @@
         .map((i) => ({ id: String((i.item && i.item.id) || i.name), name: i.name }));
       const all = seenGet("wowEpics") || {}, key = wowSlug(`${p.name} ${p.surname || ""}`), seen = all[key];
       const fresh = seen ? epics.filter((e) => !seen.includes(e.id)) : [];
-      if (fresh.length) msgs.push(`New epic${fresh.length > 1 ? "s" : ""} for ${p.name}: ${fresh.map((e) => e.name).join(", ")}`);
+      if (fresh.length) msgs.push(fresh.length > 1 ? `New epics for ${p.name}!\n${fresh.map((e) => `• ${e.name}`).join("\n")}`
+        : `New epic for ${p.name}: ${fresh[0].name}`);
       all[key] = [...new Set([...(seen || []), ...epics.map((e) => e.id)])];
       localStorage.setItem("wowEpics", JSON.stringify(all));
     }
     if (!msgs.length) return;
-    toast(msgs.join("  ·  "), 10000);
+    toast(msgs.join("\n\n"), 12000);   // each note in its own paragraph
     if (wowJump !== "wowraids") wowJump = kill ? "wowraids" : "wowgear";   // loadWow shows it next
   }
   let wowJump = null;
@@ -1527,7 +1529,7 @@
         <div class="skill-info">
           <div class="game-tag">${FLAVOR_NAME[C.wow.flavor] || "World of Warcraft"}</div>
           <div class="skill-name">${esc(c.name)}</div>
-          <div class="wow-sub"><span style="color:${c.color}">${esc(c.race)} ${esc(c.cls)}</span>${c.guild ? ` · &lt;${esc(c.guild)}&gt;` : ""}</div>
+          <div class="wow-sub"><span style="color:${c.color}">${esc(c.race)} ${esc(c.cls)}</span>${c.guild ? `<span class="guild">&lt;${esc(c.guild)}&gt;</span>` : ""}</div>
           <div class="big-level">${c.level}</div>
           <div class="bar200">
             <div class="track"><div class="fill" style="width:${pct.toFixed(1)}%"></div></div>
@@ -1780,7 +1782,7 @@
               ${bars(n.signal)}<span class="rn">${esc(n.ssid)}</span>
               <span class="rp">${n.active ? "connected" : n.security ? "secured" : "open"}</span></button>`).join("")
             || `<div class="dim">${t.error ? esc(t.error) : "No networks found. Tap Rescan."}</div>`}</div>
-        <div class="st-foot"><span class="dim">Hidden network or a wired connection? Plug in a keyboard and run <b>sudo nmtui</b>.</span></div>
+        <div class="st-foot"><span class="dim">Hidden network or a wired connection?<br>Plug in a keyboard and run <b>sudo nmtui</b>.</span></div>
       </div>`;
   }
 
