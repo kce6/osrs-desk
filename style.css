@@ -463,7 +463,12 @@ body.editing #editbar { display: flex; }
 .wow-drops .dk small { display: block; font-size: 13px; color: var(--dim); }
 .wow-drops .dp { margin-top: 6px; font-size: 15px; color: var(--dim); }
 .st-note { max-width: 720px; font-size: 16px; text-align: right; line-height: 1.3; }
-.st-chances {display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.st-bosses .res { grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) 24px; height: 50px; }
+.st-bosses .res > span:first-child:empty { display: none; }
+.st-bosses .res .rp { font-size: 13px; line-height: 1.2; text-align: right; white-space: normal; overflow: hidden; max-height: 2.4em; }
+.st-lootnav { margin-top: 14px; justify-content: flex-end; }
+#settings .st-lootnav button { height: 48px; padding: 0 20px; font-size: 18px; }
+.st-chances { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
 .st-chances .seg { min-width: 90px; }
 .chip button.on { color: var(--green) !important; }
 .chip button[data-s="dgot"] { width: auto; padding: 0 10px; color: var(--dim) !important; }

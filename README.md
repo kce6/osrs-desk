@@ -334,10 +334,32 @@ OSRS has its own Clan page, from Wise Old Man (see Scenes).
 The Drop hunt page (`#scene=wowdrops`) tracks items he's after, like the OSRS
 pet odds page. Set them up in **⚙ Settings → WoW → + Add drop**:
 
-1. Pick the boss (the list is his own boss kills and the raid bosses, or type
-   a name).
-2. Type the item's name as it is in game. Mounts work too.
-3. Pick the drop chance, or "Not sure".
+1. Search for the boss. Bosses he has killed come first.
+2. Tap the item in the boss's loot list. If the list has its drop chance, the
+   drop is saved straight away.
+3. Otherwise pick the drop chance, or "Not sure".
+
+"Something else…" lets you type an item that isn't listed (a mount, say), and
+"Use …" takes a boss name as typed.
+
+**Loot lists** come from the
+[AtlasLoot Classic Forever](https://www.curseforge.com/wow/addons/atlasloot-forever)
+addon: every dungeon and raid boss, rares and trash, with drop chances for
+about 6 in 10 items (the ones that exist in classic WoW; Forever's new items
+have none yet). Build the file once, and again whenever the addon updates:
+
+```
+python3 tools/atlasloot_loot.py "<AtlasLoot zip, or WoW's Interface/AddOns folder>"
+```
+
+- It writes `cache/wow_loot.json`. Copy that file to the Pi's `cache/` folder
+  too, or run the same command there.
+- AtlasLoot is GPLv2, so the file stays out of git. Only the converter is in
+  this repo, and it reads the addon as text without running it.
+- Without the file the picker still works: the boss list is his own kills and
+  the item is typed.
+- Dec 2026: the addon lists the Hyjal and Barrow Deeps bosses but not their
+  loot yet.
 
 Each drop shows:
 

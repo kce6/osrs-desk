@@ -12,6 +12,8 @@
   /api/wow/guild    -> guild summary and roster
   /api/wow/ah       -> auction house prices (cheapest buyout per item, hourly snapshot)
   /api/wow/item     -> an item's id, quality and icon by name
+  /api/wow/loot     -> boss loot lists for the drop picker (cache/wow_loot.json, made by
+                       tools/atlasloot_loot.py from the AtlasLoot addon)
   /api/wifi/...     -> Wi-Fi status, scan and connect through NetworkManager (nmcli),
                        for the on-screen Wi-Fi setup
 
@@ -572,6 +574,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self.wow_character(urllib.parse.parse_qs(url.query))
         if url.path == "/api/wow/guild":
             return self.wow_guild(urllib.parse.parse_qs(url.query))
+        if url.path == "/api/wow/loot":   # boss -> drops, built by tools/atlasloot_loot.py
+            try:
+                with open(os.path.join(CACHE, "wow_loot.json"), "rb") as f:
+                    return self.send_bytes(f.read(), "application/json")
+            except OSError:
+                return self.send_json({"error": "no loot lists (run tools/atlasloot_loot.py)"}, 404)
         if url.path in ("/api/wow/ah", "/api/wow/item"):
             return self.wow_ah(urllib.parse.parse_qs(url.query), url.path.endswith("item"))
         if url.path in ("/api/wifi/status", "/api/wifi/scan"):

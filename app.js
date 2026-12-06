@@ -1068,7 +1068,7 @@
         if (id) gear[id] = i;
       }));
       const drops = [];
-      for (const d of wowDrops()) drops.push({ ...d, ...(await dropItemId(d.item)) });
+      for (const d of wowDrops()) { const info = await dropItemId(d.item); drops.push({ ...d, ...info, id: d.id || info.id }); }
       const ids = [...new Set([...drops.map((d) => d.id).filter(Boolean), ...Object.keys(gear).map(Number)])].slice(0, 80);
       const qs = new URLSearchParams({ region: C.wow.region, set: C.wow.ahSet || 2, faction: c.faction.toLowerCase(), ids: ids.join(","), top: 8 });
       const r = await fetch(`/api/wow/ah?${qs}`);
@@ -2187,11 +2187,26 @@
     return "";
   }
 
-  // Adding a drop: pick the boss (from his kill statistics and raid bosses, or as typed),
-  // type the item's name, then pick its drop chance.
+  // Adding a drop: pick the boss, then the item from its loot list (with the drop chance,
+  // where known). The loot lists come from the AtlasLoot addon (tools/atlasloot_loot.py);
+  // without them, or for anything they lack, the item is typed and the chance picked by hand.
   const DROP_CHANCES = [0, 1, 2, 3, 5, 8, 10, 15, 20, 25, 33, 50];
+  let wowLoot = null;   // null = not asked yet, [] = none
+  async function loadLoot() {
+    if (wowLoot) return;
+    try {
+      const r = LOCAL_FILE ? null : await fetch("/api/wow/loot");
+      wowLoot = LOCAL_FILE ? (window.SAMPLE_LOOT || []) : r.ok ? (await r.json()).instances || [] : [];
+    } catch (e) { wowLoot = []; }
+    if (textEdit && textEdit.spec.type === "drops" && textEdit.step === "boss") { textEdit.bosses = knownBosses(); renderSettings(); }
+  }
   function knownBosses() {
     const out = new Map();
+    // Loot lists first: every boss, rare and trash list of every dungeon and raid.
+    (wowLoot || []).forEach((inst) => inst.bosses.forEach((b) => {
+      const key = b.extra ? `${norm(inst.name)}|${norm(b.name)}` : norm(b.name);
+      if (!out.has(key)) out.set(key, { name: b.name, where: inst.name, n: 0, items: b.items });
+    }));
     for (const st of loadedStates()) {
       (killStats(st) || []).forEach((k) => {
         const o = out.get(norm(k.boss)) || { name: k.boss, where: k.where, n: 0 };
@@ -2203,8 +2218,26 @@
     }
     return [...out.values()].sort((a, b) => b.n - a.n || a.name.localeCompare(b.name));
   }
+  const LOOT_PAGE = 8;
   function dropPickerHtml() {
     const t = textEdit;
+    if (t.step === "loot") {
+      const pages = Math.ceil(t.items.length / LOOT_PAGE), page = t.items.slice(t.page * LOOT_PAGE, (t.page + 1) * LOOT_PAGE);
+      const mine = new Set(wowDrops().map((d) => norm(d.item)));
+      return `
+      <div class="wl-box st-box">
+        <div class="wl-head"><h2>${esc(t.boss)}</h2><button data-s="cancel">Cancel</button></div>
+        <div class="st-hint">Tap the item he's after.${pages > 1 ? ` Page ${t.page + 1} of ${pages}.` : ""}</div>
+        <div class="wl-results st-teams st-loot">
+          ${page.map((it) => `<button class="res${mine.has(norm(it.name)) ? " on" : ""}" data-s="ipick" data-o="${t.items.indexOf(it)}"><span></span><span class="rn">${esc(it.name)}</span>
+            <span class="rp">${it.chance ? `${it.chance < 10 ? it.chance.toFixed(1) : Math.round(it.chance)}% drop` : ""}</span><span class="ra">${mine.has(norm(it.name)) ? "✓" : "+"}</span></button>`).join("")}
+        </div>
+        <div class="st-btns st-lootnav">
+          ${pages > 1 ? `<button data-s="lpage" data-o="-1">‹ Back</button><button data-s="lpage" data-o="1">More ›</button>` : ""}
+          <button data-s="itype">Something else…</button>
+        </div>
+      </div>`;
+    }
     if (t.step === "chance") return `
       <div class="wl-box st-box">
         <div class="wl-head"><h2>Drop chance</h2><button data-s="cancel">Cancel</button></div>
@@ -2217,11 +2250,11 @@
       <div class="wl-box st-box">
         <div class="wl-head"><h2>Which boss drops it?</h2><button data-s="cancel">Cancel</button></div>
         <div class="wl-search"><span class="q">${esc(t.value) || `<span class="dim">Filter, or type a boss name…</span>`}</span><span class="caret"></span></div>
-        <div class="wl-results st-teams">
+        <div class="wl-results st-teams st-bosses">
           ${t.value.trim() ? `<button class="res" data-s="bpick" data-o="-1"><span></span><span class="rn">Use “${esc(t.value.trim())}”</span><span class="rp"></span><span class="ra">+</span></button>` : ""}
           ${list.map((b, i) => `<button class="res" data-s="bpick" data-o="${t.bosses.indexOf(b)}"><span></span><span class="rn">${esc(b.name)}</span>
-            <span class="rp">${esc(b.where)}${b.n ? ` · ${fmt(b.n)} kill${b.n === 1 ? "" : "s"}` : ""}</span><span class="ra">+</span></button>`).join("")
-            || (t.value.trim() ? "" : `<div class="dim">No boss kills from Blizzard yet: type the boss's name</div>`)}
+            <span class="rp">${esc(b.where)}${b.n ? ` · ${fmt(b.n)} kill${b.n === 1 ? "" : "s"}` : ""}${b.items && b.items.length ? ` · ${b.items.length} drops` : ""}</span><span class="ra">+</span></button>`).join("")
+            || (t.value.trim() ? "" : `<div class="dim">${wowLoot ? "No bosses listed: type the boss's name" : "Loading bosses…"}</div>`)}
         </div>
         ${keysHtml("s")}
       </div>`;
@@ -2383,18 +2416,31 @@
           const o = Number(btn.dataset.o);
           const boss = o < 0 ? t.value.trim().replace(/\s+/g, " ") : t.bosses[o].name;
           if (!boss) break;
-          Object.assign(t, { boss, step: "item", value: "", shift: false, label: "Which item?", okText: "Next",
-            hint: `The item's name as in game (from ${esc(boss)}). Mounts work too.` });
+          const items = (o >= 0 && t.bosses[o].items) || [];
+          Object.assign(t, { boss, items, page: 0, value: "", shift: false, label: "Which item?", okText: "Next",
+            hint: `The item's name as in game (from ${esc(boss)}). Mounts work too.`, step: items.length ? "loot" : "item" });
           break;
         }
+        case "lpage": {
+          const pages = Math.ceil(t.items.length / LOOT_PAGE);
+          t.page = (t.page + Number(btn.dataset.o) + pages) % pages; break;
+        }
+        case "itype": t.step = "item"; break;
+        case "ipick": {
+          const it = t.items[Number(btn.dataset.o)];
+          Object.assign(t, { item: it.name, itemId: it.id });
+          if (!it.chance) { t.step = "chance"; break; }
+          sSet(t.spec, [...(sGet(t.spec) || []), { item: it.name, boss: t.boss, chance: Math.round(it.chance * 10) / 10, id: it.id }]);
+          textEdit = null; break;
+        }
         case "cpick":
-          sSet(t.spec, [...(sGet(t.spec) || []), { item: t.item, boss: t.boss, chance: Number(btn.dataset.o) }]);
+          sSet(t.spec, [...(sGet(t.spec) || []), { item: t.item, boss: t.boss, chance: Number(btn.dataset.o), ...(t.itemId ? { id: t.itemId } : {}) }]);
           textEdit = null; break;
         case "ok":
           if (t.spec.type === "city") { searchPlaces(); return; }
           if (t.spec.type === "drops") {
             const item = t.value.trim().replace(/\s+/g, " ");
-            if (item) Object.assign(t, { item, step: "chance" });
+            if (item) Object.assign(t, { item, itemId: 0, step: "chance" });
             break;
           }
           if (t.spec.type === "chars") {
@@ -2446,7 +2492,7 @@
         break;
       }
       case "cadd": textEdit = { spec: s, value: "", shift: false, results: null }; break;
-      case "dadd": textEdit = { spec: s, value: "", shift: false, results: null, step: "boss", bosses: knownBosses() }; break;
+      case "dadd": textEdit = { spec: s, value: "", shift: false, results: null, step: "boss", bosses: knownBosses() }; loadLoot(); break;
       case "dremove": sSet(s, sGet(s).filter((_, i) => i !== Number(btn.dataset.o))); break;
       case "dgot": sSet(s, sGet(s).map((d, i) => (i === Number(btn.dataset.o) ? { ...d, got: !d.got } : d))); break;
       case "tadd":
