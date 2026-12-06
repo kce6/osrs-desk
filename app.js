@@ -629,8 +629,8 @@
     if (!queue.length) {
       const mode = gameMode();
       if (mode === "wow") {
-        queue.push({ type: "wow" }, { type: "wowgear" }, { type: "info" }, { type: "wow" }, { type: "wowstats" }, { type: "info" },
-          { type: "wowraids" });
+        queue.push({ type: "wow" }, { type: "wowgear" }, { type: "info" }, { type: "wowguild" }, { type: "wow" }, { type: "wowstats" },
+          { type: "info" }, { type: "wowdrops" }, { type: "wowraids" });
       } else {
         const order = shuffle(SKILLS.slice());
         queue.push({ type: "max" });
@@ -651,7 +651,7 @@
   const available = (t) => t === "sports" ? Object.values(sports.teams).some((x) => x.name)
     : OSRS_PAGES.has(t) && (!hs || gameMode() === "wow") ? false
     : (t === "gains" || t === "clan") ? !!(wom && (t === "gains" ? wom.week : wom.group)) : true;
-  const WOW_TURN = ["wow", "wowstats", "wow", "wowgear", "wowraids"];
+  const WOW_TURN = ["wow", "wowstats", "wowguild", "wow", "wowgear", "wowdrops", "wowraids"];
   function nextScene(depth = 0) {
     peekScene();
     const sc = queue.shift();
@@ -926,7 +926,7 @@
     if (sc.type === "wow" && !FORCED && C.wow.show === "turns") pickWowActive(true);   // next character's turn
     stage.insertAdjacentHTML("beforeend", sceneHtml(sc));
 
-    const secs = INFO_SCENES[sc.type] || sc.type === "wowgear" || sc.type === "wowstats" || sc.type === "wowraids" ? C.statsSeconds : C.sceneSeconds;
+    const secs = INFO_SCENES[sc.type] || (WOW_SCENES[sc.type] && sc.type !== "wow") ? C.statsSeconds : C.sceneSeconds;
     updatePill();
     const bar = $("timer-bar");
     bar.style.transition = "none";
@@ -1350,7 +1350,8 @@
     const list = Array.isArray(W.characters) ? W.characters : W.character ? [W.character] : [];
     return list.map((n) => String(n).trim()).filter(Boolean);
   };
-  const blankWow = () => ({ profile: null, media: null, gear: null, stats: null, pvp: null, prof: null, raids: null, error: null, at: 0 });
+  const blankWow = () => ({ profile: null, media: null, gear: null, stats: null, pvp: null, prof: null, raids: null, mounts: null,
+    guild: null, error: null, at: 0 });
   const wowStates = {};
   let wowState = blankWow(), wowActive = "";
   const wowReady = () => !!wowState.profile;
@@ -1365,6 +1366,20 @@
     return j;
   }
 
+  // The guild's slug: from the API's link to it, the Armory's slug, or made from the name.
+  const guildSlug = (g) => {
+    if (!g || !g.name) return "";
+    const m = g.key && g.key.href && g.key.href.match(/\/guild\/(?:[^/?]+\/)?([^/?]+)\?/);
+    return (m && decodeURIComponent(m[1])) || g.slug || g.name.trim().toLowerCase().replace(/'/g, "").replace(/\s+/g, "-");
+  };
+  async function wowGuildGet(slug) {
+    const W = C.wow;
+    const qs = new URLSearchParams({ region: W.region, flavor: W.flavor, name: slug, realm: W.realm || "" });
+    const r = await fetch(`/api/wow/guild?${qs}`);
+    if (!r.ok) throw new Error(`guild: HTTP ${r.status}`);
+    return r.json();
+  }
+
   async function loadWowChar(name, i) {
     const st = wowStates[wowSlug(name)] || (wowStates[wowSlug(name)] = blankWow());
     if (LOCAL_FILE) {
@@ -1375,10 +1390,13 @@
       st.profile = await wowGet(name);
       st.error = null;
       const parts = { media: "/character-media", gear: "/equipment", stats: "/achievements/statistics",
-        pvp: "/pvp-summary", prof: "/professions", raids: "/raids" };
+        pvp: "/pvp-summary", prof: "/professions", raids: "/raids", mounts: "/collections/mounts" };
       await Promise.all(Object.entries(parts).map(async ([k, p]) => {
         try { st[k] = await wowGet(name, p); } catch (e) { /* keep the last copy; media lags for new characters */ }
       }));
+      const gs = guildSlug(st.profile.guild);
+      if (!gs) st.guild = null;
+      else try { st.guild = await wowGuildGet(gs); } catch (e) { /* keep the last copy */ }
       st.at = Date.now();
       wowNews(st);
     } catch (e) {
@@ -1392,7 +1410,8 @@
     if (!C.wow || !names.length) return;
     for (let i = 0; i < names.length; i++) await loadWowChar(names[i], i);   // one at a time: go easy on Blizzard
     pickWowActive();
-    if (settingsOpen && !textEdit && sTab === 3) renderSettings();   // levels in the WoW characters list
+    dropNews();
+    if (settingsOpen && !textEdit && (sTab === 3 || sTab === 6)) renderSettings();   // levels in the WoW characters list
     if (wowJump && gameMode() !== "osrs" && !FORCED) queue.unshift({ type: wowJump });   // a first kill or new epic
     wowJump = null;
   }
@@ -1429,7 +1448,7 @@
     }
     if (!msgs.length) return;
     toast(msgs.join("\n\n"), 12000);   // each note in its own paragraph
-    if (wowJump !== "wowraids") wowJump = kill ? "wowraids" : "wowgear";   // loadWow shows it next
+    if (wowJump !== "wowraids" && wowJump !== "wowdrops") wowJump = kill ? "wowraids" : "wowgear";   // loadWow shows it next
   }
   let wowJump = null;
 
@@ -1600,11 +1619,152 @@
         </div>
       </div>`;
   }
-  const WOW_SCENES = { wow: wowHeroScene, wowgear: wowGearScene, wowstats: wowStatsScene, wowraids: wowRaidsScene };
+  // Guild page: Blizzard's guild roster. Rank names aren't shared, only numbers (0 = Guild Master).
+  const rankName = (r) => (r === 0 ? "Guild Master" : `Rank ${r + 1}`);
+  function wowGuildScene() {
+    const c = wowChar(), g = wowState.guild, max = c.max;
+    const mine = new Set(wowNames().map(wowSlug));
+    const meSlug = wowSlug(c.name);
+    const list = g.members.slice().sort((a, b) => b.level - a.level || a.rank - b.rank || a.name.localeCompare(b.name));
+    const full = (m) => (m.surname ? `${m.name} ${m.surname}` : m.name);
+    const me = g.members.find((m) => m.slug === meSlug || wowSlug(full(m)) === meSlug);
+    const place = me ? list.indexOf(me) + 1 : 0;
+    const atMax = g.members.filter((m) => m.level >= max).length;
+    const classes = {};
+    g.members.forEach((m) => { if (m.cls) classes[m.cls] = (classes[m.cls] || 0) + 1; });
+    const clsList = Object.entries(classes).sort((a, b) => b[1] - a[1]);
+    const top = clsList.length ? clsList[0][1] : 1;
+    // Top of the level board, plus his own characters wherever they are.
+    const board = list.map((m, i) => ({ ...m, place: i + 1, me: mine.has(m.slug) || mine.has(wowSlug(full(m))) }))
+      .filter((m) => m.place <= 6 || m.me).slice(0, 9);
+    const founded = g.created ? new Date(g.created).toLocaleDateString("en-US", { month: "short", year: "numeric" }) : "";
+    return `
+      <div class="view info-view wide game-wow" style="--accent:${c.color}">
+        <h2>&lt;${esc(g.name)}&gt; <span class="sub">${fmt(g.member_count)} members${g.faction ? ` · ${esc(g.faction)}` : ""}${founded ? ` · founded ${founded}` : ""}</span></h2>
+        <div class="tiles four">
+          <div class="note"><div class="v small">${me ? rankName(me.rank) : "—"}</div><div class="k">${esc(c.name.split(" ")[0])}'s guild rank</div></div>
+          <div class="note"><div class="v">${place ? `#${place}` : "—"}</div><div class="k">By level, of ${fmt(g.members.length)}</div></div>
+          <div class="note"><div class="v">${fmt(atMax)}</div><div class="k">Members at level ${max}</div></div>
+          <div class="note"><div class="v">${g.members.length ? Math.round(g.members.reduce((n, m) => n + m.level, 0) / g.members.length) : "—"}</div><div class="k">Average level</div></div>
+        </div>
+        <div class="cols">
+          <div><h3>Highest level</h3>
+            ${board.map((m, i, a) => `
+              ${i > 0 && m.place - a[i - 1].place > 1 ? `<div class="gap">…</div>` : ""}
+              <div class="row compact${m.me ? " mine" : ""}"><div class="pl">#${m.place}</div>
+                <div class="nm"><span style="color:${WOW_CLASS[m.cls] || "inherit"}">${esc(full(m))}</span><small>${rankName(m.rank)}</small></div>
+                <div class="kc">${m.level}</div></div>`).join("")}
+          </div>
+          <div><h3>Classes</h3>
+            <div class="wow-classes">${clsList.map(([cls, n]) => `
+              <div class="wc"><span class="nm" style="color:${WOW_CLASS[cls] || "inherit"}">${esc(cls)}</span>
+                <div class="pbar"><div class="fill" style="width:${((n / top) * 100).toFixed(1)}%;background:${WOW_CLASS[cls] || "var(--accent)"}"></div></div>
+                <span class="pv">${n}</span></div>`).join("")}</div>
+          </div>
+        </div>
+      </div>`;
+  }
+
+  /* Drop hunt: items he's after (Settings → Player). For each: his kills of the boss, from
+     Blizzard's "Boss Kills" statistics (summed over his characters), and whether he has it:
+     equipped on any character, in his mounts, seen on him before, or ticked in Settings.
+     Kills, not drops: an item that dropped but went to someone else in the roll can't be seen. */
+  const wowDrops = () => (Array.isArray(C.wow.drops) ? C.wow.drops : []).filter((d) => d && d.item && d.boss);
+  const killRe = /^(.+?) kills \((.+)\)$/i;
+  function killStats(st) {
+    if (!st || !st.stats) return null;   // not shared for this character
+    const out = [];
+    const walk = (cats) => (cats || []).forEach((c) => {
+      (c.statistics || []).forEach((s) => { const m = (s.name || "").match(killRe); if (m) out.push({ boss: m[1], where: m[2], n: s.quantity || 0 }); });
+      walk(c.sub_categories);
+    });
+    walk(st.stats.categories);
+    return out;
+  }
+  const loadedStates = () => wowLoaded().map((n) => wowStates[wowSlug(n)]);
+  const charName = (st) => { const p = st.profile || {}; return p.surname ? `${p.name} ${p.surname}` : p.name || ""; };
+  const sameName = (a, b) => norm(a) === norm(b);
+  // Everything he's wearing or riding, by lowercased name.
+  function ownedNames() {
+    const have = new Set();
+    for (const st of loadedStates()) {
+      ((st.gear && st.gear.equipped_items) || []).forEach((i) => i.name && have.add(norm(i.name)));
+      ((st.mounts && st.mounts.mounts) || []).forEach((m) => m.mount && m.mount.name && have.add(norm(m.mount.name)));
+    }
+    return have;
+  }
+  function dropRows() {
+    const have = ownedNames(), got = seenGet("wowDropsGot") || {};
+    const raidDone = new Set(loadedStates().flatMap(raidKills).map((k) => norm(k.split("|")[1])));
+    return wowDrops().map((d) => {
+      let kills = 0, shared = false;
+      const by = [], hidden = [];
+      for (const st of loadedStates()) {
+        const ks = killStats(st);
+        if (!ks) { hidden.push(charName(st)); continue; }
+        shared = true;
+        const n = ks.filter((k) => sameName(k.boss, d.boss)).reduce((a, k) => a + k.n, 0);
+        if (n) by.push(`${charName(st).split(" ")[0]} ${fmt(n)}`);
+        kills += n;
+      }
+      if (shared) hidden.forEach((h) => by.push(`${h.split(" ")[0]} hidden`));
+      const owned = !!d.got || have.has(norm(d.item)) || !!got[norm(d.item)];
+      const rate = Number(d.chance) > 0 ? Number(d.chance) / 100 : 0;
+      return { ...d, kills, shared, by, hidden, owned, rate, killedOnce: raidDone.has(norm(d.boss)),
+        x: rate * kills, p: rate ? 1 - Math.pow(1 - rate, kills) : 0 };
+    });
+  }
+  // A drop he's newly wearing: note it (once), and remember it so it stays "got" if he takes it off.
+  function dropNews() {
+    const drops = wowDrops();
+    if (!drops.length || !loadedStates().length) return;
+    const have = ownedNames(), got = seenGet("wowDropsGot");
+    const first = !got, next = got || {};
+    const fresh = [];
+    for (const r of dropRows()) {
+      const k = norm(r.item);
+      if (!next[k] && have.has(k)) { next[k] = { at: Date.now(), kills: r.kills }; if (!first) fresh.push(r); }
+    }
+    localStorage.setItem("wowDropsGot", JSON.stringify(next));
+    if (!fresh.length) return;
+    toast(fresh.map((r) => `Got it! ${r.item}${r.kills ? `\nafter ${fmt(r.kills)} ${r.boss} kill${r.kills === 1 ? "" : "s"}` : ""}`).join("\n\n"), 12000);
+    if (wowJump !== "wowraids") wowJump = "wowdrops";
+  }
+  function wowDropsScene() {
+    const c = wowChar(), rows = dropRows();
+    const gotN = rows.filter((r) => r.owned).length;
+    const hidden = [...new Set(rows.flatMap((r) => r.hidden))];
+    const MAX = 2;   // bar scale: full bar = 2× the drop rate
+    return `
+      <div class="view info-view wide game-wow" style="--accent:${c.color}">
+        <h2>Drop hunt <span class="sub">${rows.length} wanted · ${gotN} got</span></h2>
+        <div class="wow-drops">
+          ${rows.map((r) => `
+            <div class="drop${r.owned ? " got" : ""}">
+              <div class="dh"><span class="it">${esc(r.item)}</span>${r.owned ? `<span class="badge">✓ Got it</span>` : `<span class="badge hunt">Hunting</span>`}</div>
+              <div class="db">from ${esc(r.boss)}</div>
+              <div class="dk"><span class="v">${r.shared ? fmt(r.kills) : r.killedOnce ? "✓" : "?"}</span>
+                <span class="k">${r.shared ? `kill${r.kills === 1 ? "" : "s"}${r.by.length > 1 || r.hidden.length ? `<small>${esc(r.by.join(" · "))}</small>` : ""}`
+                  : r.killedOnce ? "killed (count hidden)" : "kill count hidden"}</span></div>
+              ${r.rate ? `
+                <div class="pbar"><div class="fill${r.x >= 1 ? " over" : ""}" style="width:${Math.min(100, (r.x / MAX) * 100).toFixed(1)}%"></div><div class="mark"></div></div>
+                <div class="dp">${fmt(Math.round(r.rate * 1000) / 10)}% drop · ${r.shared ? `${Math.round(r.p * 100)}% odds by now` : "odds need kill counts"}</div>`
+                : `<div class="dp dim">Drop chance not set</div>`}
+            </div>`).join("")}
+        </div>
+        <div class="foot">Counts his kills of each boss, not the drops: if it dropped and someone else won the roll, that doesn't show.${
+          hidden.length ? `<br>Kill counts for ${esc(hidden.join(" and "))} are hidden: turn on “Share my game data with community developers” at account.blizzard.com/privacy.` : ""}</div>
+      </div>`;
+  }
+
+  const WOW_SCENES = { wow: wowHeroScene, wowgear: wowGearScene, wowstats: wowStatsScene, wowraids: wowRaidsScene,
+    wowguild: wowGuildScene, wowdrops: wowDropsScene };
   // The raids page joins the rotation once a boss is down (before then it's just empty lists).
   const wowSceneOk = (t) => wowReady() && (t === "wow"
     || (t === "wowgear" ? !!(wowState.gear && wowState.gear.equipped_items)
       : t === "wowraids" ? wowRaids().some((r) => r.down > 0)
+      : t === "wowguild" ? !!(wowState.guild && wowState.guild.members && wowState.guild.members.length)
+      : t === "wowdrops" ? wowDrops().length > 0
       : wowStatList().length > 0 || wowProfessions().length > 0));
 
   // Widgets: a compact character strip, plus game-aware versions used by other blocks.
@@ -1821,7 +1981,8 @@
      in localStorage (only the ones that differ from config.js). Player, clan,
      weather place and units reload the page when the menu closes.
   */
-  const TABS = ["Display", "Pages", "Night", "Player", "Sports", "Wi-Fi"];
+  const TABS = ["Display", "Pages", "Night", "Player", "Sports", "Wi-Fi", "WoW"];
+  const TAB_ORDER = [0, 1, 2, 3, 6, 4, 5];   // shown with WoW next to Player; the numbers stay put for #settings=1&tab=N
   const RELOAD = new Set(["player", "clan", "city", "lat", "lon", "units", "wow.characters", "wow.region"]);
   const pad2 = (n) => String(n).padStart(2, "0");
   const fmtTime = (v) => {
@@ -1858,6 +2019,9 @@
       options: () => [["recent", "Last played"], ["turns", "Take turns"], ...wowNames().map((n) => [n, n])],
       after: () => { pickWowActive(); queue = []; } },
     { tab: 3, label: "WoW region", path: "wow.region", type: "choice", options: [["us", "US/NA"], ["eu", "EU"], ["kr", "KR"], ["tw", "TW"]] },
+    { tab: 6, label: "Drop hunt", path: "wow.drops", type: "drops", after: () => updateWidgets() },
+    { tab: 6, label: "Hidden kill counts?", type: "note",
+      text: "Blizzard only shares boss kills if “Share my game data with community developers” is on, at account.blizzard.com/privacy." },
     { tab: 3, label: "Clan", path: "clan", type: "text", empty: "Biggest group", hint: "Part of the Wise Old Man group name. Empty = biggest group he's in." },
     { tab: 3, label: "Weather", path: "city", type: "city", hint: "Type a town, then Search and pick one" },
 
@@ -1910,6 +2074,8 @@
           <button data-s="text" data-n="${n}">Change</button>`;
       case "run":
         return `<button data-s="run" data-n="${n}">${s.text}</button>`;
+      case "note":
+        return `<span class="st-note dim">${s.text}</span>`;
       case "wifi":
         if (!wifi.available) return `<span class="st-val st-text dim">${LOCAL_FILE ? "Only on the Pi" : "Managed by the system (no NetworkManager)"}</span>`;
         return `<span class="st-val st-text">${wifi.ssid ? `${bars(wifi.signal)} ${esc(wifi.ssid)}` : `<span class="dim">Not connected</span>`}${wifi.online ? "" : ` <span class="sp-live">· no internet</span>`}</span>
@@ -1927,8 +2093,53 @@
           const note = p ? ` <span class="dim">Lv ${p.level}</span>` : st.error === "notfound" ? ` <span class="dim">not found</span>` : "";
           return `<span class="chip">${esc(name)}${note}<button data-s="cremove" data-n="${n}" data-o="${o}">✕</button></span>`;
         }).join("") + `<button data-s="cadd" data-n="${n}">+ Add character</button>`;
+      case "drops":
+        return (v || []).map((d, o) => `<span class="chip">${esc(d.item)} <span class="dim">· ${esc(d.boss)}${d.chance ? ` · ${d.chance}%` : ""}</span>
+            <button class="${d.got ? "on" : ""}" data-s="dgot" data-n="${n}" data-o="${o}">${d.got ? "✓ Got it" : "Got it?"}</button>
+            <button data-s="dremove" data-n="${n}" data-o="${o}">✕</button></span>`).join("")
+          + `<button data-s="dadd" data-n="${n}">+ Add drop</button>`;
     }
     return "";
+  }
+
+  // Adding a drop: pick the boss (from his kill statistics and raid bosses, or as typed),
+  // type the item's name, then pick its drop chance.
+  const DROP_CHANCES = [0, 1, 2, 3, 5, 8, 10, 15, 20, 25, 33, 50];
+  function knownBosses() {
+    const out = new Map();
+    for (const st of loadedStates()) {
+      (killStats(st) || []).forEach((k) => {
+        const o = out.get(norm(k.boss)) || { name: k.boss, where: k.where, n: 0 };
+        o.n += k.n; out.set(norm(k.boss), o);
+      });
+      ((st.raids && st.raids.raids) || []).forEach((r) => (r.bosses || []).forEach((b) => {
+        if (!out.has(norm(b.name))) out.set(norm(b.name), { name: b.name, where: r.name, n: 0 });
+      }));
+    }
+    return [...out.values()].sort((a, b) => b.n - a.n || a.name.localeCompare(b.name));
+  }
+  function dropPickerHtml() {
+    const t = textEdit;
+    if (t.step === "chance") return `
+      <div class="wl-box st-box">
+        <div class="wl-head"><h2>Drop chance</h2><button data-s="cancel">Cancel</button></div>
+        <div class="st-hint">${esc(t.item)} from ${esc(t.boss)}: about how often does it drop? (Wowhead lists it.)</div>
+        <div class="st-chances">${DROP_CHANCES.map((p) => `<button class="seg" data-s="cpick" data-o="${p}">${p ? `${p}%` : "Not sure"}</button>`).join("")}</div>
+      </div>`;
+    const words = t.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const list = (t.bosses || []).filter((b) => words.every((w) => `${b.name} ${b.where}`.toLowerCase().includes(w))).slice(0, 6);
+    return `
+      <div class="wl-box st-box">
+        <div class="wl-head"><h2>Which boss drops it?</h2><button data-s="cancel">Cancel</button></div>
+        <div class="wl-search"><span class="q">${esc(t.value) || `<span class="dim">Filter, or type a boss name…</span>`}</span><span class="caret"></span></div>
+        <div class="wl-results st-teams">
+          ${t.value.trim() ? `<button class="res" data-s="bpick" data-o="-1"><span></span><span class="rn">Use “${esc(t.value.trim())}”</span><span class="rp"></span><span class="ra">+</span></button>` : ""}
+          ${list.map((b, i) => `<button class="res" data-s="bpick" data-o="${t.bosses.indexOf(b)}"><span></span><span class="rn">${esc(b.name)}</span>
+            <span class="rp">${esc(b.where)}${b.n ? ` · ${fmt(b.n)} kill${b.n === 1 ? "" : "s"}` : ""}</span><span class="ra">+</span></button>`).join("")
+            || (t.value.trim() ? "" : `<div class="dim">No boss kills from Blizzard yet: type the boss's name</div>`)}
+        </div>
+        ${keysHtml("s")}
+      </div>`;
   }
 
   function teamPickerHtml() {
@@ -1977,14 +2188,15 @@
     const el = $("settings");
     if (textEdit && textEdit.spec.type === "teams") { el.innerHTML = teamPickerHtml(); return; }
     if (textEdit && textEdit.spec.type === "wifi") { el.innerHTML = wifiHtml(); return; }
+    if (textEdit && textEdit.spec.type === "drops" && textEdit.step !== "item") { el.innerHTML = dropPickerHtml(); return; }
     if (textEdit) {
       const s = textEdit.spec, city = s.type === "city";
       const res = textEdit.results;
       el.innerHTML = `
         <div class="wl-box st-box">
-          <div class="wl-head"><h2>${s.label}</h2>
-            <div class="st-btns"><button data-s="cancel">Cancel</button><button class="primary" data-s="ok">${city ? "Search" : "Save"}</button></div></div>
-          <div class="st-hint">${s.hint || ""}</div>
+          <div class="wl-head"><h2>${textEdit.label || s.label}</h2>
+            <div class="st-btns"><button data-s="cancel">Cancel</button><button class="primary" data-s="ok">${city ? "Search" : textEdit.okText || "Save"}</button></div></div>
+          <div class="st-hint">${textEdit.hint || s.hint || ""}</div>
           <div class="wl-search"><span class="q">${esc(textEdit.value) || `<span class="dim">${s.empty || "Type…"}</span>`}</span><span class="caret"></span></div>
           ${city ? `<div class="wl-results st-places">${
             textEdit.busy ? `<div class="dim">Searching…</div>`
@@ -1997,10 +2209,10 @@
     el.innerHTML = `
       <div class="wl-box st-box">
         <div class="wl-head"><h2>Settings</h2><button class="primary" data-s="close">Done</button></div>
-        <div class="st-tabs">${TABS.map((t, i) => `<button class="${i === sTab ? "on" : ""}" data-s="tab" data-i="${i}">${t}</button>`).join("")}</div>
+        <div class="st-tabs">${TAB_ORDER.map((i) => `<button class="${i === sTab ? "on" : ""}" data-s="tab" data-i="${i}">${TABS[i]}</button>`).join("")}</div>
         <div class="st-rows">
           ${SETTINGS.map((s, n) => s.tab !== sTab ? "" :
-            `<div class="st-row${s.type === "teams" || s.type === "chars" ? " st-col" : ""}"><span class="st-label">${s.label}</span><div class="st-ctl">${controlHtml(s, n)}</div></div>`).join("")}
+            `<div class="st-row${s.type === "teams" || s.type === "chars" || s.type === "drops" ? " st-col" : ""}"><span class="st-label">${s.label}</span><div class="st-ctl">${controlHtml(s, n)}</div></div>`).join("")}
         </div>
         <div class="st-foot">
           <span class="dim">${needReload ? "Player / weather changes apply when you tap Done." : "Changes are saved on this screen and apply right away."}</span>
@@ -2082,8 +2294,24 @@
             : [...cur, { league: t.league, id: btn.dataset.o }]);
           break;
         }
+        case "bpick": {
+          const o = Number(btn.dataset.o);
+          const boss = o < 0 ? t.value.trim().replace(/\s+/g, " ") : t.bosses[o].name;
+          if (!boss) break;
+          Object.assign(t, { boss, step: "item", value: "", shift: false, label: "Which item?", okText: "Next",
+            hint: `The item's name as in game (from ${esc(boss)}). Mounts work too.` });
+          break;
+        }
+        case "cpick":
+          sSet(t.spec, [...(sGet(t.spec) || []), { item: t.item, boss: t.boss, chance: Number(btn.dataset.o) }]);
+          textEdit = null; break;
         case "ok":
           if (t.spec.type === "city") { searchPlaces(); return; }
+          if (t.spec.type === "drops") {
+            const item = t.value.trim().replace(/\s+/g, " ");
+            if (item) Object.assign(t, { item, step: "chance" });
+            break;
+          }
           if (t.spec.type === "chars") {
             const name = t.value.trim().replace(/\s+/g, " "), cur = sGet(t.spec) || [];
             if (name && !cur.some((x) => wowSlug(x) === wowSlug(name))) sSet(t.spec, [...cur, name]);
@@ -2133,6 +2361,9 @@
         break;
       }
       case "cadd": textEdit = { spec: s, value: "", shift: false, results: null }; break;
+      case "dadd": textEdit = { spec: s, value: "", shift: false, results: null, step: "boss", bosses: knownBosses() }; break;
+      case "dremove": sSet(s, sGet(s).filter((_, i) => i !== Number(btn.dataset.o))); break;
+      case "dgot": sSet(s, sGet(s).map((d, i) => (i === Number(btn.dataset.o) ? { ...d, got: !d.got } : d))); break;
       case "tadd":
         textEdit = { spec: s, value: "", shift: false, results: null, league: "nfl", teams: null };
         loadPickerTeams();
@@ -2151,7 +2382,10 @@
     bumpIdle();
     if (!textEdit) {
       if (ev.key === "Escape" || ev.key === "Enter") closeSettings();
-      else if (ev.key === "ArrowRight" || ev.key === "ArrowLeft") { sTab = (sTab + (ev.key === "ArrowRight" ? 1 : TABS.length - 1)) % TABS.length; renderSettings(); }
+      else if (ev.key === "ArrowRight" || ev.key === "ArrowLeft") {
+        const at = TAB_ORDER.indexOf(sTab);
+        sTab = TAB_ORDER[(at + (ev.key === "ArrowRight" ? 1 : TABS.length - 1)) % TABS.length]; renderSettings();
+      }
       return;
     }
     if (textEdit.spec.type === "wifi" && textEdit.mode !== "pass") {

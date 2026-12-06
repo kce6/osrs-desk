@@ -16,7 +16,23 @@ window.SAMPLE_WOW = {
   ].map(([slot, name, q, il]) => ({ slot: { name: slot, type: slot.toUpperCase() }, name, quality: { type: q }, level: { value: il } })) },
   stats: { categories: [{ statistics: [
     { name: "Total deaths", quantity: 0 }, { name: "Quests completed", quantity: 0 }, { name: "Creatures killed", quantity: 0 },
-  ] }] },
+  ] }, { name: "Dungeons & Raids", statistics: [], sub_categories: [{ name: "Boss Kills", statistics: [
+    { name: "High Inquisitor Whitemane kills (Scarlet Monastery)", quantity: 9 },
+    { name: "Scarlet Commander Mograine kills (Scarlet Monastery)", quantity: 9 },
+    { name: "Chief Ukorz Sandscalp kills (Zul'Farrak)", quantity: 4 },
+    { name: "Archaedas kills (Uldaman)", quantity: 3 },
+  ] }] }] },
+  mounts: { mounts: [] },
+  // Guild: the real name and size; the members are made up.
+  guild: { name: "Unlimited Breadsticks", member_count: 122, faction: "Alliance", created: 1793848377000,
+    members: [
+      ["Addy", "Daddie", 54, "Warrior", 3], ["Crumb", "Baker", 60, "Paladin", 0], ["Sesame", "Knot", 60, "Mage", 1],
+      ["Rye", "Hollow", 60, "Priest", 1], ["Garlic", "Knight", 60, "Warrior", 2], ["Focaccia", "Flame", 58, "Warlock", 3],
+      ["Pita", "Pocket", 57, "Hunter", 3], ["Brioche", "Dawn", 56, "Druid", 3], ["Basil", "Leafstep", 55, "Shaman", 4],
+      ["Ciabatta", "Swift", 52, "Rogue", 4], ["Pretzel", "Twist", 49, "Mage", 4], ["Bagel", "Ringer", 44, "Hunter", 4],
+      ["Scone", "Sentry", 38, "Priest", 4], ["Naan", "Ember", 31, "Warlock", 4], ["Toast", "Crisp", 24, "Rogue", 4],
+      ["Muffin", "Moss", 17, "Druid", 4],
+    ].map(([name, surname, level, cls, rank]) => ({ name, surname, slug: `${name}-${surname}`.toLowerCase(), level, cls, rank })) },
   pvp: { honorable_kills: 0 },
   prof: { primaries: [], secondaries: [] },
   // Raid and boss names are WoW Forever's (Armory, Dec 2026); the kills are made up.

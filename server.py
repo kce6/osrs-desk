@@ -92,8 +92,10 @@ def wow_token():
         _wow_token.update(value=tok["access_token"], expires=time.time() + int(tok.get("expires_in", 3600)))
     return tok["access_token"]
 
-# Armory fallback (WoW Forever): Blizzard's developer API returns 404 for some characters
-# (about 1 in 8 of one guild's members in Dec 2026) that the public Armory page shows.
+# Armory fallback (WoW Forever): Blizzard's developer API returns 404 for characters under
+# level 10, and for any character whose owner has "Share my game data with community
+# developers" turned off (account.blizzard.com/privacy). The public Armory page still shows
+# the second kind (4 of one guild's 122 members in Dec 2026), minus statistics and collections.
 # That page embeds the profile as `var characterProfileInitialState = {...}`. Unofficial:
 # if Blizzard changes the page, this quietly stops working and the 404 stands.
 ARMORY_TTL = 900
@@ -181,13 +183,61 @@ def armory_raids(region, name):
     return armory_page(region, name, "/achievements/raids", pick)
 
 
+# Guild summary and roster, from the developer API (works for WoW Forever guilds, which
+# have no realm). Rank names aren't shared: 0 is the Guild Master, the rest are numbers.
+GUILD_TTL = 3600
+_guild_cache = {}
+CLASS_IDS = {1: "Warrior", 2: "Paladin", 3: "Hunter", 4: "Rogue", 5: "Priest", 6: "Death Knight", 7: "Shaman",
+             8: "Mage", 9: "Warlock", 10: "Monk", 11: "Druid", 12: "Demon Hunter", 13: "Evoker"}
+
+
+def api_get(region, path, namespace):
+    token = wow_token()
+    if not token:
+        raise LookupError("no key")
+    url = f"https://{region}.api.blizzard.com{path}?namespace={namespace}-{region}&locale=en_US"
+    req = urllib.request.Request(url, headers={"Authorization": "Bearer " + token, "User-Agent": UA})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        return json.load(r)
+
+
+def wow_guild(region, flavor, slug, realm):
+    prefix, needs_realm = WOW_FLAVORS[flavor]
+    base = f"/data/wow/guild/{urllib.parse.quote(realm) + '/' if needs_realm else ''}{urllib.parse.quote(slug)}"
+    key = (region, flavor, slug, realm)
+    with _lock:
+        hit = _guild_cache.get(key)
+    if hit and time.time() - hit[0] < GUILD_TTL:
+        return hit[1]
+    try:
+        g = api_get(region, base, prefix)
+        roster = api_get(region, base + "/roster", prefix)
+    except Exception:
+        if hit:
+            return hit[1]
+        raise
+    members = []
+    for m in roster.get("members") or []:
+        c = m.get("character") or {}
+        members.append({"name": c.get("name"), "surname": c.get("surname") or "", "slug": c.get("slug") or c.get("name", "").lower(),
+                        "level": c.get("level") or 0, "cls": CLASS_IDS.get((c.get("playable_class") or {}).get("id"), ""),
+                        "rank": m.get("rank", 9)})
+    out = {"name": g.get("name"), "slug": slug, "members": members, "member_count": g.get("member_count") or len(members),
+           "created": g.get("created_timestamp"), "faction": (g.get("faction") or {}).get("name", ""),
+           "achievement_points": g.get("achievement_points") or 0}
+    with _lock:
+        _guild_cache[key] = (time.time(), out)
+    return out
+
+
 def armory_part(c, part):
     """The Armory's character data, reshaped like the developer API's response for `part`."""
     named = lambda k: {"name": c[k].get("name", "")} if isinstance(c.get(k), dict) else None
     if part == "":
         return {"name": c.get("name"), "surname": c.get("surname"), "level": c.get("level"),
                 "character_class": named("class"), "race": named("race"), "faction": named("faction"),
-                "guild": named("guild"), "last_login_timestamp": (c.get("lastUpdatedTimestamp") or {}).get("epoch"),
+                "guild": dict(named("guild"), slug=c["guild"].get("slug", "")) if named("guild") else None,
+                "last_login_timestamp": (c.get("lastUpdatedTimestamp") or {}).get("epoch"),
                 "source": "armory"}
     if part == "/character-media":
         media = c.get("media") or {}
@@ -346,6 +396,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self.sports(url.path[len("/api/sports/"):])
         if url.path == "/api/wow/character":
             return self.wow_character(urllib.parse.parse_qs(url.query))
+        if url.path == "/api/wow/guild":
+            return self.wow_guild(urllib.parse.parse_qs(url.query))
         if url.path in ("/api/wifi/status", "/api/wifi/scan"):
             if not NMCLI:
                 return self.send_json({"available": False, "networks": []})
@@ -422,6 +474,24 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         kind = "schedule" if m.group(4) else "team" if m.group(3) else "teams"
         upstream = SPORTS_URL + path + ("?limit=1000" if kind == "teams" else "")
         return self.cached_json(upstream, SPORTS_TTL[kind])
+
+    def wow_guild(self, qs):
+        """/api/wow/guild?region=us&flavor=forever&name=unlimited-breadsticks[&realm=..]"""
+        q = lambda k, d="": qs.get(k, [d])[0]
+        region, flavor, slug, realm = q("region", "us"), q("flavor", "forever"), q("name"), q("realm")
+        if region not in WOW_REGIONS or flavor not in WOW_FLAVORS or not re.fullmatch(r"[^\W_](?:[^\W_]|[-'])*", slug, re.U) \
+                or len(slug) > 60 or slug != slug.lower():
+            return self.send_json({"error": "bad parameters"}, 400)
+        if WOW_FLAVORS[flavor][1] and not re.fullmatch(r"[a-z0-9-]{2,40}", realm):
+            return self.send_json({"error": "realm needed"}, 400)
+        try:
+            return self.send_json(wow_guild(region, flavor, slug, realm))
+        except LookupError:
+            return self.send_json({"error": "no Blizzard API key (run setup_wow_key.py)"}, 503)
+        except urllib.error.HTTPError as e:
+            return self.send_json({"error": f"Blizzard said {e.code}"}, 404 if e.code == 404 else 502)
+        except Exception:
+            return self.send_json({"error": "Blizzard unreachable"}, 502)
 
     def wow_character(self, qs):
         """/api/wow/character?region=us&flavor=forever&name=addy-daddie[&realm=..][&part=/equipment]"""

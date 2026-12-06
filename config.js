@@ -53,6 +53,11 @@ window.CONFIG = {
     realm: "",                  // retail/classic only, e.g. "area-52"; Forever has no realms
     maxLevel: 60,
     refreshMinutes: 15,
+    // Drop hunt: items he's after. Easiest to set on the screen (⚙ Settings → Player).
+    // boss: as Blizzard names it in his kill statistics; chance: drop chance in % (0 = unknown);
+    // got: true to mark it as his (it's also spotted by itself when he equips or rides it).
+    // e.g. { item: "Whitemane's Chapeau", boss: "High Inquisitor Whitemane", chance: 15 }
+    drops: [],
   },
 
   // ---------------- Sports ----------------

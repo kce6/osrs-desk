@@ -130,7 +130,7 @@ A new widget is one entry in `WIDGETS` in `app.js`:
 
 ### Settings menu
 
-Press and hold anywhere, then tap **⚙ Settings**. Six tabs:
+Press and hold anywhere, then tap **⚙ Settings**. Seven tabs:
 
 * **Display:** layout, games, 12/24-hour clock, °F/°C, ticker speed, edit the
   watchlist.
@@ -141,6 +141,7 @@ Press and hold anywhere, then tap **⚙ Settings**. Six tabs:
 * **Player:** OSRS player, WoW characters and which one is shown, WoW region,
   clan, and weather location (search a town with
   [Open-Meteo geocoding](https://open-meteo.com/en/docs/geocoding-api) and pick one).
+* **WoW:** the drop hunt list (see Drop hunt).
 * **Sports:** favourite teams. **+ Add team** picks a league (NFL, NBA, MLB,
   NHL, MLS, WNBA, Premier League, college football and basketball) and filters
   its teams by name.
@@ -256,10 +257,20 @@ community has found works.
 
 #### Armory fallback
 
-Some Forever characters (Addy Daddie among them, Dec 2026) get a 404 from the
-developer API even though the public WoW Armory shows them.
+Blizzard's developer API answers 404 for two kinds of character:
 
-For those, `server.py` falls back to the Armory character page, which embeds
+- **Under level 10.** Not listed anywhere yet.
+- **Owner has data sharing off.** Battle.net has a privacy switch, "Share my
+  game data with community developers" (account.blizzard.com/privacy). With it
+  off, the API hides the account's characters while Blizzard's own Armory still
+  shows them. Addy Daddie is one of these (Dec 2026: 4 of his guild's 122
+  members were, all active and all on the Armory).
+
+**The fix is his to make:** once he turns that switch on, the API answers and
+the display picks up everything by itself (statistics, boss kill counts,
+mounts). Nothing needs changing here.
+
+Until then, `server.py` falls back to the Armory character page, which embeds
 the profile as data:
 
 - Level, class, race and guild
@@ -267,7 +278,7 @@ the profile as data:
 - Gear
 - Professions
 - Honorable kills
-- No statistics
+- No statistics, boss kill counts or mounts
 
 That page is not an API, so if Blizzard changes it the fallback stops and the
 "not found yet" message comes back.
@@ -299,6 +310,54 @@ In Dec 2026 nobody had a raid kill yet, so what a finished achievement looks
 like on the Armory is a guess: `server.py` accepts the usual "done" markers. If
 kills don't tick once raids are out, that's the place to look (`DONE_KEYS` in
 `server.py`).
+
+#### Guild
+
+The Guild page (`#scene=wowguild`) shows the active character's guild, from
+Blizzard's guild API (`/api/wow/guild`, cached for an hour):
+
+- Members, faction and when it was founded
+- His guild rank, and his place in the guild by level
+- Members at max level, and the average level
+- The highest-level members, with his own characters highlighted
+- A class breakdown
+
+Blizzard shares rank numbers but not the guild's own rank names, so ranks read
+"Guild Master", "Rank 2", "Rank 3" and so on. This works for characters the API
+hides too, because the guild roster still lists them.
+
+OSRS has its own Clan page, from Wise Old Man (see Scenes).
+
+#### Drop hunt
+
+The Drop hunt page (`#scene=wowdrops`) tracks items he's after, like the OSRS
+pet odds page. Set them up in **⚙ Settings → WoW → + Add drop**:
+
+1. Pick the boss (the list is his own boss kills and the raid bosses, or type
+   a name).
+2. Type the item's name as it is in game. Mounts work too.
+3. Pick the drop chance, or "Not sure".
+
+Each drop shows:
+
+- **Kills:** how many times he has killed that boss, from Blizzard's "Boss
+  Kills" statistics, added up over his characters.
+- **Odds:** with a drop chance set, the chance he'd have seen it by now.
+- **Got it:** ticked by itself when the item is equipped on any of his
+  characters or is in his mounts. It stays ticked if he takes it off. He can
+  also tap **Got it?** in Settings (for something sitting in his bags).
+
+A **"Got it! …"** note shows the first time it's spotted, and the page comes on
+next.
+
+Limits:
+
+- It counts kills, not drops. If the item dropped and someone else won the
+  roll, nothing records that.
+- Kill counts and mounts need the developer API, so they're hidden for a
+  character whose owner has data sharing off (see Armory fallback). The page
+  says so and shows "?" until it's turned on.
+- In `config.js` the list is `wow.drops`.
 
 ### Sports
 
@@ -360,7 +419,7 @@ the sample data), optionally with a hash:
 
 - OSRS: `#scene=max`, `#scene=Mining`, `#scene=stats`, `#scene=gains`,
   `#scene=pets`, `#scene=clan`
-- WoW: `#scene=wow`, `#scene=wowgear`, `#scene=wowstats`, `#scene=wowraids`
+- WoW: `#scene=wow`, `#scene=wowgear`, `#scene=wowstats`, `#scene=wowraids`, `#scene=wowguild`, `#scene=wowdrops`
 - Other pages: `#scene=sports`
 - Game mode: `#games=wow`
 - Layout: `#layout=cinema` (add `&edit=1` for edit mode)
