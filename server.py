@@ -60,7 +60,7 @@ WOW_FLAVORS = {"forever": ("profile-forever", False), "retail": ("profile", True
                "classic": ("profile-classic1x", True), "progression": ("profile-classic", True)}
 WOW_PARTS = {"": 600, "/character-media": 6 * 3600, "/equipment": 1800, "/achievements/statistics": 3600,
              "/pvp-summary": 3600, "/professions": 3600, "/reputations": 3600, "/collections/mounts": 6 * 3600,
-             "/achievements": 3600}
+             "/achievements": 3600, "/raids": 900}   # /raids comes from the Armory, not the API
 WOW_SLUG = re.compile(r"^[^\W\d_](?:[^\W_]|[-'])*$", re.U)  # lowercase name slug, letters/hyphens/apostrophes
 _wow_token = {"value": None, "expires": 0}
 _wow_cache = {}
@@ -102,8 +102,9 @@ GEAR_ORDER = ["HEAD", "NECK", "SHOULDER", "BACK", "CHEST", "SHIRT", "TABARD", "W
               "LEGS", "FEET", "FINGER_1", "FINGER_2", "TRINKET_1", "TRINKET_2", "MAIN_HAND", "OFF_HAND", "RANGED"]
 
 
-def armory_character(region, name):
-    url = f"https://worldofwarcraft.blizzard.com/en-us/forever/{region}/armory/character/{urllib.parse.quote(name)}"
+def armory_page(region, name, sub, pick):
+    """The page's embedded state, passed through `pick` (which raises if it's not usable); cached."""
+    url = f"https://worldofwarcraft.blizzard.com/en-us/forever/{region}/armory/character/{urllib.parse.quote(name)}{sub}"
     with _lock:
         hit = _armory_cache.get(url)
     if hit and time.time() - hit[0] < ARMORY_TTL:
@@ -114,14 +115,70 @@ def armory_character(region, name):
         with urllib.request.urlopen(req, timeout=20) as r:
             html = r.read().decode("utf-8", "replace")
         state, _ = json.JSONDecoder().raw_decode(html, html.index(marker) + len(marker))
-        c = state["character"]
-        if not isinstance(c, dict) or not c.get("level"):
-            raise ValueError("no character")
+        out = pick(state)
     except Exception:
         return hit[1] if hit else None
     with _lock:
-        _armory_cache[url] = (time.time(), c)
-    return c
+        _armory_cache[url] = (time.time(), out)
+    return out
+
+
+def armory_character(region, name):
+    def pick(state):
+        c = state["character"]
+        if not isinstance(c, dict) or not c.get("level"):
+            raise ValueError("no character")
+        return c
+    return armory_page(region, name, "", pick)
+
+
+# Raid progress, from the Armory's "Raids" achievements (one per raid, a step per boss).
+# These are account-wide, and work for characters the developer API skips. Checked Dec 2026,
+# before anyone had a kill: what a finished achievement looks like is a guess, so any of
+# the usual "done" markers counts.
+DONE_KEYS = ("completed", "isCompleted", "complete", "time", "timeCompleted", "completedTimestamp",
+             "completed_timestamp", "completedAt", "dateCompleted", "earned", "isEarned")
+done = lambda o: isinstance(o, dict) and any(o.get(k) for k in DONE_KEYS)
+
+
+def raid_progress(category):
+    raids = {}   # raid name -> {"name", "icon", "bosses": {boss: done}}; Blizzard lists each raid twice
+    def add(a):
+        if not isinstance(a, dict):
+            return
+        desc, steps = (a.get("description") or "").strip(), a.get("steps") or []
+        m = re.search(r"encounters in (.+?)\.?$", desc)
+        if m and steps:
+            raid = m.group(1)
+            bosses = [(s.get("description") or "").strip() for s in steps if isinstance(s, dict)]
+            kills = [done(a) or done(s) for s in steps if isinstance(s, dict)]
+        else:
+            m = re.match(r"(?:Defeat|Kill) (.+?)\.?$", desc)
+            raid = m.group(1) if m else a.get("name") or "?"
+            bosses, kills = [raid], [done(a)]
+        raid = raid[:1].upper() + raid[1:]
+        r = raids.setdefault(raid, {"name": raid, "icon": (a.get("icon") or {}).get("url", ""), "bosses": {}})
+        for b, k in zip(bosses, kills):
+            if b:
+                r["bosses"][b] = r["bosses"].get(b, False) or bool(k)
+    def walk(cat):
+        if isinstance(cat, dict):
+            for a in cat.get("achievementsList") or []:
+                add(a)
+            for sub in cat.get("subcategories") or []:
+                walk(sub)
+    walk(category)
+    return [{"name": r["name"], "icon": r["icon"], "bosses": [{"name": b, "done": k} for b, k in r["bosses"].items()]}
+            for r in raids.values() if r["bosses"]]
+
+
+def armory_raids(region, name):
+    def pick(state):
+        cat = state["achievementCategory"]
+        if not isinstance(cat, dict) or "achievementsList" not in cat:
+            raise ValueError("no achievements")
+        return {"raids": raid_progress(cat), "source": "armory"}
+    return armory_page(region, name, "/achievements/raids", pick)
 
 
 def armory_part(c, part):
@@ -377,7 +434,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         prefix, needs_realm = WOW_FLAVORS[flavor]
         if needs_realm and not re.fullmatch(r"[a-z0-9-]{2,40}", realm):
             return self.send_json({"error": "realm needed"}, 400)
-        path = f"/profile/wow/character/{urllib.parse.quote(realm) + '/' if needs_realm else ''}{urllib.parse.quote(name)}{part}"
+        if part == "/raids":
+            if flavor != "forever":
+                return self.send_json({"error": "raid progress is only read for WoW Forever"}, 404)
+            body = armory_raids(region, name)
+            return self.send_json(body) if body else self.send_json({"error": "no raid data from the Armory"}, 502)
+        path =f"/profile/wow/character/{urllib.parse.quote(realm) + '/' if needs_realm else ''}{urllib.parse.quote(name)}{part}"
         upstream = f"https://{region}.api.blizzard.com{path}?namespace={prefix}-{region}&locale=en_US"
         now = time.time()
         with _lock:

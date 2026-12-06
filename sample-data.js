@@ -19,4 +19,13 @@ window.SAMPLE_WOW = {
   ] }] },
   pvp: { honorable_kills: 0 },
   prof: { primaries: [], secondaries: [] },
+  // Raid and boss names are WoW Forever's (Armory, Dec 2026); the kills are made up.
+  raids: { raids: [
+    { name: "Onyxia", bosses: [{ name: "Onyxia", done: false }] },
+    { name: "Hyjal Summit", bosses: ["Bandalar", "Ancient of Decay", "Time-Lost Battalion", "Sylvestris Dusksong", "Old Gloomlurker",
+      "Gharalis the Abyssal", "Kathris the Haunted", "Anara Chillwind", "Elder Minderel", "Tracker Stillwind", "Council of Thorns",
+      "Nythus the Dreambound", "The Wild King"].map((name, i) => ({ name, done: i < 4 })) },
+    { name: "The Barrow Deeps", bosses: ["Chillhowl", "Elder Tangleclaw", "Khalith the Dreadspinner", "Well of Sorrow", "Amethrax",
+      "Del'lynar Songwood", "Ravus and Darlissa", "Sonya Darkhallow"].map((name, i) => ({ name, done: i < 1 })) },
+  ] },
 };

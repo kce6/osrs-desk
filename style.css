@@ -422,6 +422,18 @@ body.editing #editbar { display: flex; }
 .wow-profs .pf { display: grid; grid-template-columns: 200px 1fr 110px; align-items: center; gap: 14px; font-size: 19px; }
 .wow-profs .pbar .fill { background: linear-gradient(180deg, var(--orange), var(--accent-2)); }
 .wow-profs .pv { text-align: right; color: var(--dim); font-variant-numeric: tabular-nums; }
+.wow-raids { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; align-items: start; }
+.wow-raids .raid { padding: 12px 16px; border-radius: 8px; background: rgba(0,0,0,.25); border-left: 4px solid var(--dim); }
+.wow-raids .raid.cleared { border-left-color: #a335ee; }
+.wow-raids .rh { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+.wow-raids .rh img { width: 34px; height: 34px; border-radius: 6px; border: 1px solid #000; }
+.wow-raids .rn { flex: 1; font-size: 21px; color: var(--yellow); text-shadow: var(--shadow); }
+.wow-raids .rc { font-size: 19px; color: var(--dim); font-variant-numeric: tabular-nums; }
+.wow-raids .pbar .fill { background: linear-gradient(180deg, #c77dff, #7a1fc2); }
+.wow-raids ul { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 3px; font-size: 16px; color: var(--dim); }
+.wow-raids li { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wow-raids li.done { color: #fff; }
+.wow-raids .rdone { margin-top: 8px; font-size: 18px; color: #c77dff; }
 
 /* ---------- sports widget ---------- */
 .w-sports {

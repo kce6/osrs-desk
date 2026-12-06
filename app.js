@@ -390,12 +390,12 @@
     setLayout(layoutNames[(layoutNames.indexOf(current) + dir + layoutNames.length) % layoutNames.length]);
 
   let toastTimer = null;
-  function toast(msg) {
+  function toast(msg, ms = 2200) {
     const t = $("toast");
     t.textContent = msg;
     t.classList.add("show");
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => t.classList.remove("show"), 2200);
+    toastTimer = setTimeout(() => t.classList.remove("show"), ms);
   }
 
   /* ---------------- touch: tap, swipe, long-press edit ----------------
@@ -629,7 +629,8 @@
     if (!queue.length) {
       const mode = gameMode();
       if (mode === "wow") {
-        queue.push({ type: "wow" }, { type: "wowgear" }, { type: "info" }, { type: "wow" }, { type: "wowstats" }, { type: "info" });
+        queue.push({ type: "wow" }, { type: "wowgear" }, { type: "info" }, { type: "wow" }, { type: "wowstats" }, { type: "info" },
+          { type: "wowraids" });
       } else {
         const order = shuffle(SKILLS.slice());
         queue.push({ type: "max" });
@@ -650,7 +651,7 @@
   const available = (t) => t === "sports" ? Object.values(sports.teams).some((x) => x.name)
     : OSRS_PAGES.has(t) && (!hs || gameMode() === "wow") ? false
     : (t === "gains" || t === "clan") ? !!(wom && (t === "gains" ? wom.week : wom.group)) : true;
-  const WOW_TURN = ["wow", "wowstats", "wow", "wowgear"];
+  const WOW_TURN = ["wow", "wowstats", "wow", "wowgear", "wowraids"];
   function nextScene(depth = 0) {
     peekScene();
     const sc = queue.shift();
@@ -925,7 +926,7 @@
     if (sc.type === "wow" && !FORCED && C.wow.show === "turns") pickWowActive(true);   // next character's turn
     stage.insertAdjacentHTML("beforeend", sceneHtml(sc));
 
-    const secs = INFO_SCENES[sc.type] || sc.type === "wowgear" || sc.type === "wowstats" ? C.statsSeconds : C.sceneSeconds;
+    const secs = INFO_SCENES[sc.type] || sc.type === "wowgear" || sc.type === "wowstats" || sc.type === "wowraids" ? C.statsSeconds : C.sceneSeconds;
     updatePill();
     const bar = $("timer-bar");
     bar.style.transition = "none";
@@ -1349,7 +1350,7 @@
     const list = Array.isArray(W.characters) ? W.characters : W.character ? [W.character] : [];
     return list.map((n) => String(n).trim()).filter(Boolean);
   };
-  const blankWow = () => ({ profile: null, media: null, gear: null, stats: null, pvp: null, prof: null, error: null, at: 0 });
+  const blankWow = () => ({ profile: null, media: null, gear: null, stats: null, pvp: null, prof: null, raids: null, error: null, at: 0 });
   const wowStates = {};
   let wowState = blankWow(), wowActive = "";
   const wowReady = () => !!wowState.profile;
@@ -1367,18 +1368,19 @@
   async function loadWowChar(name, i) {
     const st = wowStates[wowSlug(name)] || (wowStates[wowSlug(name)] = blankWow());
     if (LOCAL_FILE) {
-      if (window.SAMPLE_WOW && i === 0) Object.assign(st, window.SAMPLE_WOW, { at: Date.now() });
+      if (window.SAMPLE_WOW && i === 0) { Object.assign(st, window.SAMPLE_WOW, { at: Date.now() }); wowNews(st); }
       return;
     }
     try {
       st.profile = await wowGet(name);
       st.error = null;
       const parts = { media: "/character-media", gear: "/equipment", stats: "/achievements/statistics",
-        pvp: "/pvp-summary", prof: "/professions" };
+        pvp: "/pvp-summary", prof: "/professions", raids: "/raids" };
       await Promise.all(Object.entries(parts).map(async ([k, p]) => {
         try { st[k] = await wowGet(name, p); } catch (e) { /* keep the last copy; media lags for new characters */ }
       }));
       st.at = Date.now();
+      wowNews(st);
     } catch (e) {
       st.error = e.status === 503 ? "nokey" : e.status === 404 ? "notfound" : "down";
       if (st.error !== "down") console.warn("WoW:", name, e.message);
@@ -1390,7 +1392,43 @@
     if (!C.wow || !names.length) return;
     for (let i = 0; i < names.length; i++) await loadWowChar(names[i], i);   // one at a time: go easy on Blizzard
     pickWowActive();
+    if (wowJump && gameMode() !== "osrs" && !FORCED) queue.unshift({ type: wowJump });   // a first kill or new epic
+    wowJump = null;
   }
+
+  // Raid first kills and new epic gear: compared with what this display saw before
+  // (kept in localStorage, so a reload doesn't repeat them). The first look only records.
+  const seenGet = (k) => { try { return JSON.parse(localStorage.getItem(k) || "null"); } catch (e) { return null; } };
+  const raidKills = (st) => ((st.raids && st.raids.raids) || []).flatMap((r) =>
+    (r.bosses || []).filter((b) => b.done).map((b) => `${r.name}|${b.name}`));
+  function wowNews(st) {
+    const msgs = [];
+    let kill = false;
+    if (st.raids && Array.isArray(st.raids.raids)) {   // account-wide, so one list for every character
+      const kills = raidKills(st), seen = seenGet("wowRaidKills");
+      const fresh = seen ? kills.filter((k) => !seen.includes(k)) : [];
+      if (fresh.length) {
+        kill = true;
+        msgs.push(`First kill${fresh.length > 1 ? "s" : ""}: ${fresh.map((k) => k.split("|")[1]).join(", ")}!`);
+      }
+      localStorage.setItem("wowRaidKills", JSON.stringify([...new Set([...(seen || []), ...kills])]));
+    }
+    const items = (st.gear && st.gear.equipped_items) || [];
+    const p = st.profile || {};
+    if (items.length && p.name) {
+      const epics = items.filter((i) => /^(EPIC|LEGENDARY)$/.test(i.quality && i.quality.type))
+        .map((i) => ({ id: String((i.item && i.item.id) || i.name), name: i.name }));
+      const all = seenGet("wowEpics") || {}, key = wowSlug(`${p.name} ${p.surname || ""}`), seen = all[key];
+      const fresh = seen ? epics.filter((e) => !seen.includes(e.id)) : [];
+      if (fresh.length) msgs.push(`New epic${fresh.length > 1 ? "s" : ""} for ${p.name}: ${fresh.map((e) => e.name).join(", ")}`);
+      all[key] = [...new Set([...(seen || []), ...epics.map((e) => e.id)])];
+      localStorage.setItem("wowEpics", JSON.stringify(all));
+    }
+    if (!msgs.length) return;
+    toast(msgs.join("  ·  "), 10000);
+    if (wowJump !== "wowraids") wowJump = kill ? "wowraids" : "wowgear";   // loadWow shows it next
+  }
+  let wowJump = null;
 
   const lastPlayed = (n) => { const p = (wowStates[wowSlug(n)] || {}).profile; return (p && p.last_login_timestamp) || 0; };
 
@@ -1535,8 +1573,36 @@
             <span class="pv">${p.pts} / ${p.max}</span></div>`).join("")}</div>` : ""}
       </div>`;
   }
-  const WOW_SCENES = { wow: wowHeroScene, wowgear: wowGearScene, wowstats: wowStatsScene };
-  const wowSceneOk = (t) => wowReady() && (t === "wow" || (t === "wowgear" ? !!(wowState.gear && wowState.gear.equipped_items) : wowStatList().length > 0 || wowProfessions().length > 0));
+  // Raid progress (Armory raid achievements: account-wide). Raids and bosses come from the
+  // data, so new raids show up by themselves. Biggest raids first.
+  const wowRaids = () => ((wowState.raids && wowState.raids.raids) || [])
+    .filter((r) => r.bosses && r.bosses.length)
+    .map((r) => ({ ...r, down: r.bosses.filter((b) => b.done).length }))
+    .sort((a, b) => b.bosses.length - a.bosses.length);
+  function wowRaidsScene() {
+    const c = wowChar(), raids = wowRaids();
+    const down = raids.reduce((n, r) => n + r.down, 0), total = raids.reduce((n, r) => n + r.bosses.length, 0);
+    return `
+      <div class="view info-view game-wow" style="--accent:${c.color}">
+        <h2>Raid progress <span class="sub">${down} of ${total} bosses down · whole account</span></h2>
+        <div class="wow-raids">
+          ${raids.map((r) => `
+            <div class="raid${r.down === r.bosses.length ? " cleared" : ""}">
+              <div class="rh">${r.icon ? `<img src="${esc(r.icon)}" alt="" onerror="this.remove()">` : ""}
+                <span class="rn">${esc(r.name)}</span><span class="rc">${r.down} / ${r.bosses.length}</span></div>
+              <div class="pbar"><div class="fill" style="width:${((r.down / r.bosses.length) * 100).toFixed(1)}%"></div></div>
+              ${r.bosses.length > 1 ? `<ul>${r.bosses.map((b) => `<li class="${b.done ? "done" : ""}">${b.done ? "✓" : "·"} ${esc(b.name)}</li>`).join("")}</ul>` : ""}
+              ${r.down === r.bosses.length ? `<div class="rdone">Cleared!</div>` : ""}
+            </div>`).join("") || `<div class="dim">No raid data yet</div>`}
+        </div>
+      </div>`;
+  }
+  const WOW_SCENES = { wow: wowHeroScene, wowgear: wowGearScene, wowstats: wowStatsScene, wowraids: wowRaidsScene };
+  // The raids page joins the rotation once a boss is down (before then it's just empty lists).
+  const wowSceneOk = (t) => wowReady() && (t === "wow"
+    || (t === "wowgear" ? !!(wowState.gear && wowState.gear.equipped_items)
+      : t === "wowraids" ? wowRaids().some((r) => r.down > 0)
+      : wowStatList().length > 0 || wowProfessions().length > 0));
 
   // Widgets: a compact character strip, plus game-aware versions used by other blocks.
   function wowCompactHtml() {

@@ -192,6 +192,24 @@ as data: level, class, race, guild, portrait, gear, professions and
 honorable kills (no statistics). That page is not an API, so if Blizzard
 changes it the fallback stops and the "not found yet" message comes back.
 
+**Raids.** The Raids page shows a card per raid with a boss checklist and a
+progress bar. It comes from the Armory's raid achievements ("Conqueror of the
+Wilds" lists every Hyjal Summit boss, and so on), so it works for characters
+the API skips. These achievements are **account-wide**, so the page shows the
+whole account's progress, not one character's. Raids and bosses are read from
+the data, so a raid Blizzard adds later appears by itself. The page joins the
+rotation once a boss is down. Preview it any time with `#scene=wowraids`.
+It can't show weekly lockouts: nothing publishes them.
+
+When a boss is killed for the first time, the display shows "First kill: …!"
+and puts the Raids page on next. When a new epic or legendary item appears in
+a character's gear, it shows "New epic for …" and puts the gear page on next.
+What has been seen is kept in the browser's storage, so the very first load
+only records and a reload doesn't repeat them. In Dec 2026 nobody had a raid
+kill yet, so what a finished achievement looks like on the Armory is a guess:
+server.py accepts the usual "done" markers. If kills don't tick once raids are
+out, that's the place to look (`DONE_KEYS` in server.py).
+
 ### Sports
 
 Scores come from ESPN's public site API (`site.api.espn.com`, no key). It is
