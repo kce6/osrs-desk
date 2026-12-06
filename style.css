@@ -200,7 +200,7 @@ body.editing #editbar { display: flex; }
 /* skill / cape scene */
 .skill-view { display: grid; grid-template-columns: 450px minmax(0, 560px); justify-content: center; align-items: center; padding: 0 36px 0 18px; }
 /* When the stage is wider than the 830px design (e.g. Cinema), keep info pages centred. */
-.info-view, .stats-view { max-width: 1040px; margin: 0 auto; }
+.info-view, .stats-view { width: 100%; max-width: 1040px; margin: 0 auto; }
 /* The wiki GIFs have a solid #101010 background, so they sit in a viewport of that exact colour. */
 .plinth {
   position: relative;
@@ -276,7 +276,7 @@ body.editing #editbar { display: flex; }
 
 /* ---------- info pages: gains, pets, clan ---------- */
 .info-view { padding: 28px 32px 20px; display: flex; flex-direction: column; }
-.info-view h2 { font-size: 30px; color: var(--orange); text-shadow: var(--shadow); margin-bottom: 16px; }
+.info-view h2 { font-size: 30px; color: var(--orange); text-shadow: var(--shadow); margin-bottom: 16px; padding-right: 90px; }   /* clear of the game pill */
 .info-view h2 .sub { font-size: 15px; color: var(--dim); margin-left: 10px; letter-spacing: .02em; }
 .info-view h3 { font-size: 18px; color: var(--orange); text-shadow: var(--shadow); margin: 18px 0 10px; letter-spacing: .04em; text-transform: uppercase; }
 .tiles { display: grid; gap: 10px; }
@@ -409,7 +409,8 @@ body.editing #editbar { display: flex; }
 .lvbar { height: 10px; border-radius: 5px; background: #0d1117; overflow: hidden; margin-bottom: min(10px, 3cqh); }
 .lvbar div { height: 100%; background: var(--accent); border-radius: 5px; }
 
-.wow-gear { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 14px; align-content: start; }
+.info-view.wide { max-width: 1600px; }   /* gear and raids: use a wide, short stage (Cinema) with more columns */
+.wow-gear { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 6px 14px; align-content: start; }
 .wow-gear .gi {
   display: grid; grid-template-columns: 1fr auto; grid-template-rows: auto auto; column-gap: 10px;
   padding: 8px 14px; border-radius: 8px; background: rgba(0,0,0,.25); border-left: 4px solid var(--q);

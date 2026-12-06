@@ -1392,6 +1392,7 @@
     if (!C.wow || !names.length) return;
     for (let i = 0; i < names.length; i++) await loadWowChar(names[i], i);   // one at a time: go easy on Blizzard
     pickWowActive();
+    if (settingsOpen && !textEdit && sTab === 3) renderSettings();   // levels in the WoW characters list
     if (wowJump && gameMode() !== "osrs" && !FORCED) queue.unshift({ type: wowJump });   // a first kill or new epic
     wowJump = null;
   }
@@ -1544,7 +1545,7 @@
     const c = wowChar();
     const items = ((wowState.gear && wowState.gear.equipped_items) || []).filter((i) => !/TABARD|SHIRT/.test(i.slot && i.slot.type));
     return `
-      <div class="view info-view game-wow" style="--accent:${c.color}">
+      <div class="view info-view wide game-wow" style="--accent:${c.color}">
         <h2>${esc(c.name)}'s gear <span class="sub">${c.ilvl ? `item level ${c.ilvl} · ` : ""}${items.length} items equipped</span></h2>
         <div class="wow-gear">
           ${items.map((i) => `
@@ -1583,7 +1584,7 @@
     const c = wowChar(), raids = wowRaids();
     const down = raids.reduce((n, r) => n + r.down, 0), total = raids.reduce((n, r) => n + r.bosses.length, 0);
     return `
-      <div class="view info-view game-wow" style="--accent:${c.color}">
+      <div class="view info-view wide game-wow" style="--accent:${c.color}">
         <h2>Raid progress <span class="sub">${down} of ${total} bosses down · whole account</span></h2>
         <div class="wow-raids">
           ${raids.map((r) => `

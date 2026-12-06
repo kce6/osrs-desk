@@ -5,8 +5,8 @@ window.SAMPLE_HISCORES = {"name":"Sir Greeks","skills":[{"id":0,"name":"Overall"
 // local file (no server, so no Blizzard API). Shape follows Blizzard's responses.
 // Replace with a real snapshot once the API key works.
 window.SAMPLE_WOW = {
-  profile: { name: "Addy", surname: "Daddie", level: 53, character_class: { name: "Warrior" }, race: { name: "Human" },
-    faction: { name: "Alliance" }, equipped_item_level: 48, achievement_points: 0, last_login_timestamp: 0 },
+  profile: { name: "Addy", surname: "Daddie", level: 54, character_class: { name: "Warrior" }, race: { name: "Night Elf" },
+    faction: { name: "Alliance" }, guild: { name: "Unlimited Breadsticks" }, achievement_points: 0, last_login_timestamp: 0 },
   media: { assets: [] },
   gear: { equipped_items: [
     ["Head", "Sample Helm", "UNCOMMON", 50], ["Neck", "Sample Pendant", "RARE", 52], ["Shoulders", "Sample Pauldrons", "UNCOMMON", 47],
