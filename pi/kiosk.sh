@@ -5,6 +5,17 @@
 
 BROWSER=$(command -v chromium || command -v chromium-browser)
 
+# One kiosk at a time (the desktop icon may be tapped twice). The file also tells
+# server.py which browser to close for "Quit": `exec` below keeps this process ID.
+PID_FILE="${XDG_RUNTIME_DIR:-/tmp}/osrs-desk-kiosk.pid"
+if [ -f "$PID_FILE" ]; then
+  OLD_PID=$(cat "$PID_FILE")
+  if [ -r "/proc/$OLD_PID/cmdline" ] && grep -q kiosk "/proc/$OLD_PID/cmdline"; then
+    exit 0
+  fi
+fi
+echo $$ > "$PID_FILE"
+
 # Wait (up to ~60s) for server.py to come up.
 for i in $(seq 1 60); do
   curl -s -o /dev/null http://localhost:8080/ && break

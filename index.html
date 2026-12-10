@@ -18,10 +18,18 @@
     <button data-act="done">Done</button>
   </div>
   <div id="menubar">       <!-- slides in from the top on a swipe up or down -->
+    <button data-menu="pages">Pages</button>
     <button data-menu="settings">⚙ Settings</button>
     <button data-menu="edit">Move blocks</button>
+    <button data-menu="help">Help</button>
+    <button data-menu="quit">Quit</button>
     <button data-menu="close">Close</button>
   </div>
+  <div id="pages"></div>   <!-- page picker -->
+  <div id="quit"></div>    <!-- "hold to quit" question -->
+  <div id="help"></div>    <!-- help sheet: where to touch and what it does -->
+  <div id="menuhint">Swipe up or down for the menu</div>   <!-- shown until the menu has been opened once -->
+  <div id="item"></div>    <!-- one piece of WoW gear, as the game's tooltip -->
   <div id="watch"></div>   <!-- GE ticker watchlist editor -->
   <div id="settings"></div><!-- settings menu -->
   <div id="night"></div>   <!-- night mode overlay -->

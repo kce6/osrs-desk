@@ -342,7 +342,8 @@
     stageEl = document.createElement("div");
     stageEl.className = "stage-fit";
     stageEl.innerHTML = `<div class="stage-inner"><div id="scene" class="scene"></div><div class="timer"><div id="timer-bar" class="timer-bar"></div></div></div>
-      <button class="game-pill" hidden></button>`;   // tap: OSRS + WoW → OSRS → WoW
+      <button class="game-pill" hidden></button>
+      <div class="pin-tag">Held · tap to carry on</div>`;   // pill tap: OSRS + WoW → OSRS → WoW
   }
 
   // Scenes are designed at 830x754. Scale them to fit the stage's slot, and let
@@ -403,18 +404,20 @@
   /* ---------------- touch: tap, swipe, long-press edit ----------------
        tap the animations        -> next scene
        tap the small game strip  -> that game takes the large Player block
+       tap a piece of WoW gear   -> its tooltip (and the Gear page is held)
        touch and hold the ticker -> the scrolling stops until you let go
        swipe left / right        -> next / previous layout
        swipe up / down           -> menu bar (Settings, Move blocks); hides by itself
        press and hold (0.8 s)    -> edit mode: tap two blocks to swap them
      Keyboard (handy over VNC or with a keyboard plugged in):
-       ← / →  layouts    space  next scene    e  edit mode    m  menu bar
+       ← / →  layouts    space  next scene    e  edit mode    m  menu bar    p  page picker    h  help
   */
   let editing = false, picked = null, editTimer = null;
   let menuOpen = false, menuTimer = null;
 
   // The menu bar slides in from the top and hides again after 8 seconds.
   function showMenu(on) {
+    if (on) menuHintDone();
     menuOpen = on;
     document.getElementById("menubar").classList.toggle("show", on);
     clearTimeout(menuTimer);
@@ -423,8 +426,11 @@
 
   function menuTap(btn) {
     showMenu(false);
-    if (btn.dataset.menu === "settings") openSettings();   // (Close needs nothing more)
+    if (btn.dataset.menu === "pages") openPages();
+    if (btn.dataset.menu === "settings") openSettings();
     if (btn.dataset.menu === "edit") setEditing(true);
+    if (btn.dataset.menu === "help") openHelp();
+    if (btn.dataset.menu === "quit") openQuit();           // (Close needs nothing more)
   }
 
   function setEditing(on) {
@@ -492,6 +498,7 @@
 
   function nextNow() {
     if (FORCED) return;
+    releasePage();                                     // a tap on a held page lets the rotation carry on
     clearTimeout(timer);
     show(nextScene());
   }
@@ -523,6 +530,7 @@
     if (editing) return editTap(target);
     if (target.closest("#netbar")) openWifiSetup();
     else if (target.closest(".game-pill")) cycleGames();
+    else if (target.closest("[data-gear]")) openItem(Number(target.closest("[data-gear]").dataset.gear));
     else if (target.closest('.slot[data-widget="stage"]')) nextNow();
     else if (target.closest('.slot[data-widget="ticker"]')) openWatch();
     else if (target.closest('.slot[data-widget="wow"]')) swapFeatured();
@@ -544,6 +552,19 @@
         if (btn) settingsAction(btn);
         return;
       }
+      if (itemOpen) { closeItem(); return; }           // a gear tooltip: any touch closes it
+      if (helpOpen) { closeHelp(); return; }           // so does the help sheet
+      if (pagesOpen) {                                 // the page picker: a button, or outside the box to close
+        const btn = ev.target.closest("[data-p]");
+        if (btn) pagesAction(btn);
+        else if (!ev.target.closest(".wl-box")) closePages();
+        return;
+      }
+      if (quitOpen) {                                  // the quit question: Cancel, or the start of the hold
+        const btn = ev.target.closest("[data-q]");
+        if (btn) quitAction(btn, ev);
+        return;
+      }
       down = { x: ev.clientX, y: ev.clientY, target: ev.target };
       longPressed = false;
       clearTimeout(pressTimer);
@@ -554,13 +575,15 @@
       }
       pressTimer = setTimeout(() => { longPressed = true; setEditing(!editing); }, LONG_PRESS_MS);
     });
-    document.addEventListener("pointercancel", () => { clearTimeout(pressTimer); holdTicker(false); down = null; });
+    document.addEventListener("pointercancel", () => { clearTimeout(pressTimer); holdTicker(false); cancelQuitHold(); down = null; });
     document.addEventListener("pointermove", (ev) => {
+      if (quitHold && Math.hypot(ev.clientX - quitHold.x, ev.clientY - quitHold.y) > QUIT_SLOP) cancelQuitHold();
       if (down && Math.hypot(ev.clientX - down.x, ev.clientY - down.y) > TAP_SLOP) clearTimeout(pressTimer);
     });
     document.addEventListener("pointerup", (ev) => {
       clearTimeout(pressTimer);
       holdTicker(false);
+      cancelQuitHold();                                // letting go before the 2 seconds are up
       const press = down;
       down = null;
       if (!press || longPressed) return;
@@ -574,6 +597,12 @@
       if (wakeIfNight()) return;
       if (watchOpen) return watchKey(ev);
       if (settingsOpen) return settingsKey(ev);
+      if (itemOpen) return closeItem();
+      if (helpOpen) return closeHelp();
+      if (ev.key === "h" || ev.key === "?") return openHelp();
+      if (pagesOpen) { if (ev.key === "Escape") closePages(); return; }
+      if (quitOpen) { if (ev.key === "Escape") closeQuit(); return; }
+      if (ev.key === "p") return openPages();
       if (ev.key === "g") return openWatch();
       if (ev.key === "s") return openSettings();
       if (ev.key === "m") return showMenu(!menuOpen);
@@ -736,6 +765,231 @@
     if (INFO_SCENES[sc.type]) return INFO_SCENES[sc.type]();
     if (sc.type === "max") return maxScene();
     return skillScene(sc.skill);
+  }
+
+  /* ---------------- page picker (swipe menu → Pages, or "p") ----------------
+     Every page of the big panel as a button. A picked page is held on screen
+     until the panel is tapped; then the rotation carries on where it was.
+     A page that has no data yet is greyed out and says why. */
+  let pagesOpen = false, pinned = null;
+  const PINNED_REFRESH_MS = 5 * 60 * 1000;
+  const PAGE_GROUPS = [
+    { title: "Old School RuneScape", pages: [["max", "Max cape"], ["stats", "Stats"], ["gains", "Gains"], ["pets", "Pet odds"], ["clan", "Clan"]] },
+    { title: "World of Warcraft", pages: [["wow", "Portrait"], ["wowgear", "Gear"], ["wowstats", "Adventures"], ["wowguild", "Guild"],
+      ["wowdrops", "Drop hunt"], ["wowraids", "Raids"]] },
+    { title: "Other", pages: [["sports", "Sports"]] },
+  ];
+  const WOW_PAGE_NEEDS = {
+    wowgear: "No gear data yet", wowstats: "No statistics yet", wowguild: "No guild data yet",
+    wowdrops: "Pick a drop in Settings, WoW", wowraids: "After the first raid boss kill",
+  };
+
+  // Why a page cannot be shown right now ("" when it can). The Games setting is
+  // not a reason: picking a page by hand works in any mode.
+  function pageBlocked(type) {
+    if (type === "sports") return available("sports") ? "" : "Add teams in Settings, Sports";
+    if (WOW_SCENES[type]) {
+      if (!wowReady()) return "No WoW character loaded";
+      return wowSceneOk(type) ? "" : WOW_PAGE_NEEDS[type];
+    }
+    if (!hs) return "Waiting for the hiscores";
+    if (type === "gains" && !(wom && wom.week)) return "Wise Old Man not reached yet";
+    if (type === "clan" && !(wom && wom.group)) return "Wise Old Man not reached yet";
+    return "";
+  }
+
+  function pageButtonHtml(type, label, skill) {
+    const why = pageBlocked(type);
+    return `<button data-p="${type}" data-skill="${skill ? skill.name : ""}" class="${why ? "off" : ""}">${
+      skill ? img(skill.icon) : ""}<span>${label}</span>${why ? `<small>${why}</small>` : ""}</button>`;
+  }
+
+  function renderPages() {
+    const groups = PAGE_GROUPS.map((g) => `
+        <h3>${g.title}</h3>
+        <div class="pg-row">${g.pages.map(([type, label]) => pageButtonHtml(type, label)).join("")}</div>`).join("");
+    const skills = SKILLS.slice().sort((a, b) => a.name.localeCompare(b.name));
+    $("pages").innerHTML = `
+      <div class="wl-box">
+        <div class="wl-head"><h2>Pages</h2><button data-p="close">Close</button></div>
+        <p class="pg-hint">Tap a page to hold it on screen. Tap the page itself to carry on.</p>
+        ${groups}
+        <h3>Skills</h3>
+        <div class="pg-row pg-skills">${skills.map((s) => pageButtonHtml("skill", s.name, s)).join("")}</div>
+      </div>`;
+  }
+
+  function openPages() {
+    showMenu(false);
+    pagesOpen = true;
+    document.body.classList.add("paging");
+    renderPages();
+  }
+  function closePages() {
+    pagesOpen = false;
+    document.body.classList.remove("paging");
+    $("pages").innerHTML = "";
+  }
+  function pagesAction(btn) {
+    if (btn.dataset.p === "close") return closePages();
+    if (btn.classList.contains("off")) return toast(btn.querySelector("small").textContent);
+    const skill = SKILLS.find((s) => s.name === btn.dataset.skill);
+    closePages();
+    holdPage(skill ? { type: "skill", skill } : { type: btn.dataset.p });
+  }
+
+  // Show one page and keep it there until releasePage() (a tap on the panel).
+  function holdPage(sc) {
+    pinned = sc;
+    document.body.classList.add("pinned");
+    show(sc);
+  }
+  // The same for the page that is already on screen: nothing is drawn again.
+  function holdCurrentPage(sc) {
+    pinned = sc;
+    document.body.classList.add("pinned");
+    const bar = $("timer-bar");
+    bar.style.transition = "none";
+    bar.style.width = "100%";
+    clearTimeout(timer);
+    timer = setTimeout(() => show(pinned), PINNED_REFRESH_MS);
+  }
+  function releasePage() {
+    pinned = null;
+    document.body.classList.remove("pinned");
+  }
+
+  /* ---------------- help sheet (swipe menu → Help, or "h") ----------------
+     One screen: a small map of the layout in use and what a touch does on its
+     blocks, next to the gestures that work anywhere and what the menu holds.
+     The map is drawn from the same layout data as the screen itself, so it
+     follows the layout and any moved blocks. Any touch closes the sheet.
+
+     First start: a line "Swipe up or down for the menu" stays at the top until
+     the menu has been opened once (remembered in localStorage). */
+  let helpOpen = false;
+  const HELP_TOUCH = {          // widget -> what a touch on it does
+    stage: "Tap for the next page. On the WoW Gear page, tap a piece for its tooltip. The pill at its top right picks the games.",
+    wow: "Tap and this game takes the large Player block.",
+    ticker: "Tap for the watchlist. Touch and hold to stop the scrolling.",
+  };
+  const HELP_GESTURES = [
+    ["Swipe left or right", "Next or previous layout"],
+    ["Swipe up or down", "The menu bar"],
+    ["Press and hold", "Move blocks: tap two blocks to swap them"],
+    ["Tap at night", "Wakes the screen for a few minutes"],
+  ];
+  const HELP_MENU = [
+    ["Pages", "Go straight to any page and hold it there"],
+    ["Settings", "Display, pages, night mode, players, sports, Wi-Fi"],
+    ["Move blocks", "Rearrange this layout or change a block"],
+    ["Quit", "Close the display (hold the button for 2 seconds)"],
+  ];
+
+  function helpMapHtml() {
+    const L = C.layouts[current];
+    const blocks = Object.entries(slotsFor(current)).map(([slotName, widget]) => `
+          <div class="hm-block${HELP_TOUCH[widget] ? " touch" : ""}" style="grid-area:${slotName}">
+            <b>${(WIDGETS[widget] || {}).title || widget}</b>
+          </div>`).join("");
+    return `<div class="help-map" style="grid-template-columns:${L.columns};grid-template-rows:${L.rows};grid-template-areas:${
+      L.areas.map((r) => `'${r}'`).join(" ")}">${blocks}</div>`;
+  }
+
+  function openHelp() {
+    showMenu(false);
+    helpOpen = true;
+    document.body.classList.add("helping");
+    const rows = (list) => list.map(([what, does]) => `<div class="hr"><b>${what}</b><span>${does}</span></div>`).join("");
+    const onScreen = Object.values(slotsFor(current)).filter((widget) => HELP_TOUCH[widget]);
+    const touchRows = rows(onScreen.map((widget) => [WIDGETS[widget].title, HELP_TOUCH[widget]]));
+    $("help").innerHTML = `
+      <div class="wl-box help-box">
+        <div class="wl-head"><h2>How to use Game Desk</h2><span class="dim">tap anywhere to close</span></div>
+        <div class="help-cols">
+          <div>
+            <h3>This layout (${C.layouts[current].name || current})</h3>
+            <div class="help-map-frame">${helpMapHtml()}</div>
+            <h3>The highlighted blocks react to a touch</h3>
+            <div class="help-touch">${touchRows}</div>
+          </div>
+          <div>
+            <h3>Anywhere on the screen</h3>
+            ${rows(HELP_GESTURES)}
+            <h3>In the menu</h3>
+            ${rows(HELP_MENU)}
+          </div>
+        </div>
+      </div>`;
+  }
+  function closeHelp() {
+    helpOpen = false;
+    document.body.classList.remove("helping");
+    $("help").innerHTML = "";
+  }
+
+  const MENU_HINT_KEY = "osrsDeskMenuHint";
+  function showMenuHint() {
+    if (!localStorage.getItem(MENU_HINT_KEY)) document.body.classList.add("hinting");
+  }
+  function menuHintDone() {
+    if (!document.body.classList.contains("hinting")) return;
+    document.body.classList.remove("hinting");
+    localStorage.setItem(MENU_HINT_KEY, "1");
+  }
+
+  /* ---------------- quit (swipe menu → Quit) ----------------
+     Closes the kiosk browser, to get at the Pi's desktop without a keyboard.
+     The question is answered by holding the button for 2 seconds, so a stray
+     tap cannot do it. server.py does the closing (a page cannot close a kiosk
+     window by itself); pi/game-desk.desktop is the icon that starts it again. */
+  let quitOpen = false, quitHold = null;
+  const QUIT_HOLD_MS = 2000;
+  const QUIT_SLOP = 40;         // px the finger may wander during the hold
+
+  function openQuit() {
+    showMenu(false);
+    quitOpen = true;
+    document.body.classList.add("quitting");
+    $("quit").innerHTML = `
+      <div class="wl-box quit-box">
+        <h2>Quit Game Desk?</h2>
+        <p>This closes the display and shows the Raspberry Pi desktop.</p>
+        <button data-q="hold" class="quit-hold"><span class="fill" style="transition-duration:${QUIT_HOLD_MS}ms"></span><span class="txt">Hold for 2 seconds to quit</span></button>
+        <button data-q="cancel">Cancel</button>
+        <p class="quit-how"><b>To start it again:</b> double-tap the <b>Game Desk</b> icon on the desktop.<br>
+          It also starts by itself whenever the Pi is switched on.</p>
+      </div>`;
+  }
+  function closeQuit() {
+    cancelQuitHold();
+    quitOpen = false;
+    document.body.classList.remove("quitting");
+    $("quit").innerHTML = "";
+  }
+  function quitAction(btn, ev) {
+    if (btn.dataset.q === "cancel") return closeQuit();
+    btn.classList.add("holding");                      // the bar fills while the finger stays down
+    quitHold = { x: ev.clientX, y: ev.clientY, timer: setTimeout(quitNow, QUIT_HOLD_MS) };
+  }
+  function cancelQuitHold() {
+    if (!quitHold) return;
+    clearTimeout(quitHold.timer);
+    quitHold = null;
+    const btn = document.querySelector("#quit .quit-hold");
+    if (btn) btn.classList.remove("holding");
+  }
+  async function quitNow() {
+    quitHold = null;
+    if (LOCAL_FILE) { closeQuit(); return toast("Quit only works on the Pi"); }
+    try {
+      const r = await fetch("/api/quit", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+      const answer = await r.json();
+      if (!answer.ok) throw new Error(answer.error || `HTTP ${r.status}`);
+    } catch (e) {
+      closeQuit();                                     // (when it works the browser is gone before this line)
+      toast(`Could not quit: ${e.message}`);
+    }
   }
 
   /* ---------------- Wise Old Man: gains, clan, competitions ---------------- */
@@ -981,7 +1235,7 @@
     const stage = $("scene");
     const old = stage.firstElementChild;
     if (old) { old.classList.add("out"); setTimeout(() => old.remove(), 500); }
-    if (sc.type === "wow" && !FORCED && C.wow.show === "turns") pickWowActive(true);   // next character's turn
+    if (sc.type === "wow" && !FORCED && !pinned && C.wow.show === "turns") pickWowActive(true);   // next character's turn
     stage.insertAdjacentHTML("beforeend", sceneHtml(sc));
 
     const secs = INFO_SCENES[sc.type] || (WOW_SCENES[sc.type] && sc.type !== "wow") ? C.statsSeconds : C.sceneSeconds;
@@ -990,6 +1244,12 @@
     bar.style.transition = "none";
     bar.style.width = "0";
     void bar.offsetWidth;
+    if (pinned) {                                      // held from the page picker: no countdown
+      bar.style.width = "100%";
+      clearTimeout(timer);
+      timer = setTimeout(() => show(pinned), PINNED_REFRESH_MS);   // drawn again now and then, so its numbers stay fresh
+      return;
+    }
     if (FORCED) { bar.style.width = "40%"; return; }
     bar.style.transition = `width ${secs}s linear`;
     bar.style.width = "100%";
@@ -1758,15 +2018,79 @@
       </div>`;
   }
 
+  // The pieces the Gear page lists, in its order (tabard and shirt are left out).
+  const wowGearItems = () => ((wowState.gear && wowState.gear.equipped_items) || [])
+    .filter((i) => !/TABARD|SHIRT/.test(i.slot && i.slot.type));
+
+  /* Gear tooltip: tap a piece on the Gear page for what the game's own tooltip says.
+     Everything comes from the equipment data that is already loaded (the Armory
+     page and the developer API give the same fields), so nothing is fetched.
+     Opening one holds the Gear page, so that the next piece can be looked at too. */
+  let itemOpen = false;
+  // The text out of one of Blizzard's "display" shapes.
+  const shownText = (x) => (x && (x.display_string || (x.display && x.display.display_string))) || "";
+
+  function itemTipHtml(i) {
+    const lines = [];
+    const add = (text, cls = "") => { if (text) lines.push(`<div class="${cls}">${esc(text)}</div>`); };
+    const pair = (left, right) => { if (left || right) lines.push(`<div class="two"><span>${esc(left || "")}</span><span>${esc(right || "")}</span></div>`); };
+
+    if (i.level && i.level.value) add(`Item Level ${i.level.value}`, "gold");
+    add(i.binding && i.binding.name);
+    add(typeof i.unique_equipped === "string" ? i.unique_equipped : shownText(i.unique_equipped));
+    pair(i.inventory_type && i.inventory_type.name, i.is_subclass_hidden ? "" : i.item_subclass && i.item_subclass.name);
+    if (i.weapon) {
+      pair(shownText(i.weapon.damage), shownText(i.weapon.attack_speed));
+      add(shownText(i.weapon.dps));
+    }
+    if (i.armor) add(shownText(i.armor) || `${i.armor.value} Armor`);
+    if (i.shield_block) add(shownText(i.shield_block) || `${i.shield_block.value} Block`);
+    for (const s of i.stats || []) add(shownText(s) || `+${s.value} ${(s.type && s.type.name) || ""}`);
+    for (const e of i.enchantments || []) add(e.display_string, "green");
+    for (const s of i.spells || []) add(s.description, "green");
+    add(shownText(i.durability));
+    for (const r of Object.values(i.requirements || {})) add(shownText(r));
+    if (i.set) {
+      add(i.set.display_string, "gold gap");
+      for (const e of i.set.effects || []) add(e.display_string, e.is_active ? "green" : "grey");
+    }
+    if (i.description) add(`"${i.description}"`, "gold");
+    const price = i.sell_price && i.sell_price.display_strings;
+    if (price) {
+      const coins = [[price.gold, "g"], [price.silver, "s"], [price.copper, "c"]].filter(([n]) => Number(n) > 0).map(([n, unit]) => n + unit);
+      if (coins.length) add(`Sell price: ${coins.join(" ")}`, "grey gap");
+    }
+    return `
+      <div class="item-box" style="--q:${QUALITY[i.quality && i.quality.type] || "#fff"}">
+        <div class="item-name">${esc(i.name || "")}</div>
+        ${lines.join("") || `<div class="grey">No details for this piece</div>`}
+        <div class="item-foot">${esc((i.slot && i.slot.name) || "")} · tap anywhere to close</div>
+      </div>`;
+  }
+
+  function openItem(index) {
+    const item = wowGearItems()[index];
+    if (!item) return;
+    if (!pinned) holdCurrentPage({ type: "wowgear" });
+    itemOpen = true;
+    document.body.classList.add("iteming");
+    $("item").innerHTML = itemTipHtml(item);
+  }
+  function closeItem() {
+    itemOpen = false;
+    document.body.classList.remove("iteming");
+    $("item").innerHTML = "";
+  }
+
   function wowGearScene() {
     const c = wowChar();
-    const items = ((wowState.gear && wowState.gear.equipped_items) || []).filter((i) => !/TABARD|SHIRT/.test(i.slot && i.slot.type));
+    const items = wowGearItems();
     return `
       <div class="view info-view wide game-wow" style="--accent:${c.color}">
         <h2>${esc(c.name)}'s gear <span class="sub">${c.ilvl ? `item level ${c.ilvl} · ` : ""}${items.length} items equipped</span></h2>
         <div class="wow-gear">
-          ${items.map((i) => `
-            <div class="gi" style="--q:${QUALITY[i.quality && i.quality.type] || "#fff"}">
+          ${items.map((i, n) => `
+            <div class="gi" data-gear="${n}" style="--q:${QUALITY[i.quality && i.quality.type] || "#fff"}">
               <span class="sl">${esc((i.slot && i.slot.name) || "")}</span>
               <span class="nm">${esc(i.name || "")}</span>
               <span class="il">${i.level && i.level.value ? i.level.value : ""}</span>
@@ -2666,6 +2990,7 @@
       case "resetall":
         if (!resetArmed) { resetArmed = true; break; }
         localStorage.removeItem(SETTINGS_KEY);
+        localStorage.removeItem(MENU_HINT_KEY);         // a fresh start shows "Swipe up or down for the menu" again
         toast("Settings reset");
         setTimeout(() => location.reload(), 400);
         return;
@@ -2784,6 +3109,7 @@
       await Promise.all([loadHiscores(), loadWow()]);
     }
     show(FORCED ? forcedScene() : nextScene());
+    showMenuHint();
   }
 
   start();
