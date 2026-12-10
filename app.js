@@ -162,9 +162,10 @@
   }
 
   const skill = (name) => hs && hs.skills.find((s) => s.name === name);
-  // Total without Sailing, so it reads as "23 skills, all 99".
-  const totalXp = (d) => d.skills.filter((s) => s.name !== "Overall" && s.name !== "Sailing")
-    .reduce((a, s) => a + Math.max(0, s.xp), 0);
+  // Totals leave Sailing out, so they read as "23 skills, all 99".
+  const countedSkills = (d) => d.skills.filter((s) => s.name !== "Overall" && s.name !== "Sailing");
+  const totalXp = (d) => countedSkills(d).reduce((a, s) => a + Math.max(0, s.xp), 0);
+  const totalLevel = (d) => countedSkills(d).reduce((a, s) => a + Math.max(1, s.level), 0);
 
   // Boss kill counts, raid variants merged, highest first.
   function bossList() {
@@ -422,7 +423,7 @@
 
   function menuTap(btn) {
     showMenu(false);
-    if (btn.dataset.menu === "settings") openSettings();
+    if (btn.dataset.menu === "settings") openSettings();   // (Close needs nothing more)
     if (btn.dataset.menu === "edit") setEditing(true);
   }
 
@@ -495,6 +496,38 @@
     show(nextScene());
   }
 
+  const TAP_SLOP = 15;          // px a finger may wander and still count as a tap or a hold
+  const SWIPE_SIDE = 120;       // px sideways for a layout swipe
+  const SWIPE_VERTICAL = 80;    // px up or down for the menu bar
+  const LONG_PRESS_MS = 800;    // press and hold for edit mode
+  const TICKER_HOLD_MS = 400;   // a press on the ticker longer than this was a hold to read, not a tap
+
+  // A finger moved from where it went down: true when that was a swipe (and it has been acted on).
+  function handleSwipe(dx, dy) {
+    const sideways = Math.abs(dx) > SWIPE_SIDE && Math.abs(dy) < SWIPE_SIDE;
+    const vertical = Math.abs(dy) > SWIPE_VERTICAL && Math.abs(dx) < SWIPE_SIDE;
+    if (!sideways && !vertical) return false;
+    if (editing) return true;                          // no layout change or menu bar while moving blocks
+    if (sideways) cycleLayout(dx < 0 ? 1 : -1);
+    else showMenu(!menuOpen);
+    return true;
+  }
+
+  // A tap that is not on the watchlist or settings (those handle their own buttons).
+  function handleTap(target) {
+    if (menuOpen) {                                    // a tap on a menu button acts, a tap elsewhere closes it
+      const btn = target.closest("[data-menu]");
+      if (btn) menuTap(btn); else showMenu(false);
+      return;
+    }
+    if (editing) return editTap(target);
+    if (target.closest("#netbar")) openWifiSetup();
+    else if (target.closest(".game-pill")) cycleGames();
+    else if (target.closest('.slot[data-widget="stage"]')) nextNow();
+    else if (target.closest('.slot[data-widget="ticker"]')) openWatch();
+    else if (target.closest('.slot[data-widget="wow"]')) swapFeatured();
+  }
+
   function setupInput() {
     let down = null, pressTimer = null, longPressed = false;
     document.addEventListener("pointerdown", (ev) => {
@@ -515,45 +548,34 @@
       longPressed = false;
       clearTimeout(pressTimer);
       if (!editing && ev.target.closest('.slot[data-widget="ticker"]')) {
-        down.at = Date.now();                          // on the ticker a press holds the scrolling instead
+        down.tickerPressAt = Date.now();               // on the ticker a press holds the scrolling instead
         holdTicker(true);
         return;
       }
-      pressTimer = setTimeout(() => { longPressed = true; setEditing(!editing); }, 800);
+      pressTimer = setTimeout(() => { longPressed = true; setEditing(!editing); }, LONG_PRESS_MS);
     });
-    document.addEventListener("pointercancel", () => { holdTicker(false); down = null; });
+    document.addEventListener("pointercancel", () => { clearTimeout(pressTimer); holdTicker(false); down = null; });
     document.addEventListener("pointermove", (ev) => {
-      if (down && Math.hypot(ev.clientX - down.x, ev.clientY - down.y) > 15) clearTimeout(pressTimer);
+      if (down && Math.hypot(ev.clientX - down.x, ev.clientY - down.y) > TAP_SLOP) clearTimeout(pressTimer);
     });
     document.addEventListener("pointerup", (ev) => {
       clearTimeout(pressTimer);
       holdTicker(false);
-      if (down && down.at && Date.now() - down.at > 400) { down = null; return; }   // that was a hold to read, not a tap
-      if (!down || longPressed) { down = null; return; }
-      const dx = ev.clientX - down.x, dy = ev.clientY - down.y;
-      const target = down.target;
+      const press = down;
       down = null;
-      if (Math.abs(dx) > 120 && Math.abs(dy) < 120) { if (!editing) cycleLayout(dx < 0 ? 1 : -1); return; }
-      if (Math.abs(dy) > 80 && Math.abs(dx) < 120) { if (!editing) showMenu(!menuOpen); return; }
-      if (Math.hypot(dx, dy) > 15) return;
-      if (menuOpen) {                                  // a tap on a menu button acts, a tap elsewhere closes it
-        const btn = target.closest("[data-menu]");
-        if (btn) menuTap(btn); else showMenu(false);
-        return;
-      }
-      if (editing) return editTap(target);
-      if (target.closest("#netbar")) openWifiSetup();
-      else if (target.closest(".game-pill")) cycleGames();
-      else if (target.closest('.slot[data-widget="stage"]')) nextNow();
-      else if (target.closest('.slot[data-widget="ticker"]')) openWatch();
-      else if (target.closest('.slot[data-widget="wow"]')) swapFeatured();
+      if (!press || longPressed) return;
+      const dx = ev.clientX - press.x, dy = ev.clientY - press.y;
+      if (handleSwipe(dx, dy)) return;                 // a swipe may start on the ticker too
+      if (Math.hypot(dx, dy) > TAP_SLOP) return;
+      if (press.tickerPressAt && Date.now() - press.tickerPressAt > TICKER_HOLD_MS) return;
+      handleTap(press.target);
     });
     document.addEventListener("keydown", (ev) => {
       if (wakeIfNight()) return;
       if (watchOpen) return watchKey(ev);
       if (settingsOpen) return settingsKey(ev);
       if (ev.key === "g") return openWatch();
-      if (ev.key === "s") { showMenu(false); return openSettings(); }
+      if (ev.key === "s") return openSettings();
       if (ev.key === "m") return showMenu(!menuOpen);
       if (ev.key === "ArrowRight") cycleLayout(1);
       else if (ev.key === "ArrowLeft") cycleLayout(-1);
@@ -1904,25 +1926,21 @@
   function wowCompactHtml() {
     const c = wowChar();
     if (!c) return `<div class="w-wow"><div class="dim">${wowState.error === "nokey" ? "WoW: add a Blizzard API key" : wowState.error === "notfound" ? "WoW character not found yet" : "Loading WoW…"}</div></div>`;
+    return gameStripHtml("game-wow", c.color, wowAvatar(c), FLAVOR_NAME[C.wow.flavor] || "WoW", c.name, c.level);
+  }
+  // The small strip of one game: picture, game name over character name, level.
+  function gameStripHtml(gameClass, accent, pictureHtml, gameName, characterName, level) {
     return `
-      <div class="w-wow game-wow" style="--accent:${c.color}">
-        ${wowAvatar(c)}
-        <div class="nm"><span class="k">${FLAVOR_NAME[C.wow.flavor] || "WoW"}</span>${esc(c.name)}</div>
-        <span class="lv"><small>Lv</small>${c.level}</span>
+      <div class="w-wow ${gameClass}" style="--accent:${accent}">
+        ${pictureHtml}
+        <div class="nm"><span class="k">${gameName}</span>${esc(characterName)}</div>
+        <span class="lv"><small>Lv</small>${level}</span>
       </div>`;
   }
   // The same strip for OSRS, used when WoW has the large Player block.
   function osrsCompactHtml() {
-    let totalLevel = 0;
-    for (const s of hs.skills) {
-      if (s.name !== "Overall" && s.name !== "Sailing") totalLevel += Math.max(1, s.level);
-    }
-    return `
-      <div class="w-wow game-osrs" style="--accent:var(--yellow)">
-        ${img("Max cape.png", "osrs-av")}
-        <div class="nm"><span class="k">Old School RuneScape</span>${esc(C.player)}</div>
-        <span class="lv"><small>Lv</small>${fmt(totalLevel)}</span>
-      </div>`;
+    return gameStripHtml("game-osrs", "var(--yellow)", img("Max cape.png", "osrs-av"),
+      "Old School RuneScape", C.player, fmt(totalLevel(hs)));
   }
 
   // With both games on, one has the large Player block and the other the small
@@ -2448,6 +2466,7 @@
   }
 
   function openSettings() {
+    showMenu(false);
     if (watchOpen) closeWatch();
     settingsOpen = true; textEdit = null; resetArmed = false;
     document.body.classList.add("setting");
