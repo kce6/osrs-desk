@@ -404,13 +404,30 @@
        tap the small game strip  -> that game takes the large Player block
        touch and hold the ticker -> the scrolling stops until you let go
        swipe left / right        -> next / previous layout
+       swipe up / down           -> menu bar (Settings, Move blocks); hides by itself
        press and hold (0.8 s)    -> edit mode: tap two blocks to swap them
      Keyboard (handy over VNC or with a keyboard plugged in):
-       ← / →  layouts    space  next scene    e  edit mode
+       ← / →  layouts    space  next scene    e  edit mode    m  menu bar
   */
   let editing = false, picked = null, editTimer = null;
+  let menuOpen = false, menuTimer = null;
+
+  // The menu bar slides in from the top and hides again after 8 seconds.
+  function showMenu(on) {
+    menuOpen = on;
+    document.getElementById("menubar").classList.toggle("show", on);
+    clearTimeout(menuTimer);
+    if (on) menuTimer = setTimeout(() => showMenu(false), 8000);
+  }
+
+  function menuTap(btn) {
+    showMenu(false);
+    if (btn.dataset.menu === "settings") openSettings();
+    if (btn.dataset.menu === "edit") setEditing(true);
+  }
 
   function setEditing(on) {
+    if (on) showMenu(false);
     editing = on;
     picked = null;
     document.body.classList.toggle("editing", on);
@@ -517,7 +534,13 @@
       const target = down.target;
       down = null;
       if (Math.abs(dx) > 120 && Math.abs(dy) < 120) { if (!editing) cycleLayout(dx < 0 ? 1 : -1); return; }
+      if (Math.abs(dy) > 80 && Math.abs(dx) < 120) { if (!editing) showMenu(!menuOpen); return; }
       if (Math.hypot(dx, dy) > 15) return;
+      if (menuOpen) {                                  // a tap on a menu button acts, a tap elsewhere closes it
+        const btn = target.closest("[data-menu]");
+        if (btn) menuTap(btn); else showMenu(false);
+        return;
+      }
       if (editing) return editTap(target);
       if (target.closest("#netbar")) openWifiSetup();
       else if (target.closest(".game-pill")) cycleGames();
@@ -530,7 +553,8 @@
       if (watchOpen) return watchKey(ev);
       if (settingsOpen) return settingsKey(ev);
       if (ev.key === "g") return openWatch();
-      if (ev.key === "s") return openSettings();
+      if (ev.key === "s") { showMenu(false); return openSettings(); }
+      if (ev.key === "m") return showMenu(!menuOpen);
       if (ev.key === "ArrowRight") cycleLayout(1);
       else if (ev.key === "ArrowLeft") cycleLayout(-1);
       else if (ev.key === " ") nextNow();

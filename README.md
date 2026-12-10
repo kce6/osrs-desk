@@ -116,6 +116,7 @@ A new widget is one entry in `WIDGETS` in `app.js`:
 | Tap the animations | Next scene |
 | Tap the small game strip | With both games on: that game takes the large Player block and the other moves to the strip (level only). Saved |
 | Swipe left / right | Next / previous layout |
+| Swipe up / down | Menu bar at the top: **⚙ Settings**, **Move blocks** (edit mode), **Close**. It hides by itself after 8 seconds |
 | Press and hold | Edit mode: tap two blocks to swap them, or one block and **Change block** to pick what it shows; **⚙ Settings**, **Reset** or **Done** |
 | Touch and hold the ticker | The scrolling stops so you can read it; let go and it continues. (Press and hold for edit mode works everywhere else) |
 | Tap the GE ticker | Watchlist: search items with the on-screen keyboard, tap to add, ✕ to remove |
@@ -132,7 +133,7 @@ A new widget is one entry in `WIDGETS` in `app.js`:
 
 ### Settings menu
 
-Press and hold anywhere, then tap **⚙ Settings**. Seven tabs:
+Swipe up or down anywhere, then tap **⚙ Settings** (or press and hold, then tap **⚙ Settings**). Seven tabs:
 
 * **Display:** layout, games, 12/24-hour clock, °F/°C, ticker speed, GE and
   auction prices on/off, edit the GE watchlist.
