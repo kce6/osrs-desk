@@ -192,6 +192,14 @@ Set by any of:
 | OSRS | OSRS only | The WoW strip shows the OSRS daily/weekly resets |
 | WoW | WoW pages, with sports in between | The XP block becomes the WoW character card; the strip shows WoW resets |
 
+The WoW character card has a "today" line like the OSRS one: **+N xp today**, or
+**+N levels today** on a day with a level-up (Blizzard reports experience into the
+current level only, so the two are not added up). It appears only when something
+was gained. A character read from the Armory page has no experience value, so it
+shows levels only until its owner turns on "Share my game data with community
+developers". Blizzard updates a character when it logs out, so the line moves
+once per play session.
+
 If a game has no data (no WoW key yet, hiscores down) the screen falls back to
 the other one, and the pill hides while there's only one game.
 

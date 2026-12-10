@@ -1631,9 +1631,49 @@
   }
 
   // A flat, display-ready view of the character.
+  /* What a WoW character gained today, like the OSRS "xp today".
+     The first level and experience seen each day are remembered per character.
+     Blizzard gives the experience into the current level, not a lifetime total,
+     so a day with a level-up reads "+1 level today" and other days "+N xp today".
+     A character read from the Armory page (privacy switch off) has no experience
+     value at all: only levels show for it, until the owner turns the switch on. */
+  let wowBase = JSON.parse(localStorage.getItem("wowBase") || "null") || { day: "", chars: {} };
+
+  // The remembered start of today for one character (made on first sight).
+  function wowDayBase(slug, level, xp) {
+    const today = new Date().toDateString();
+    let changed = false;
+    if (wowBase.day !== today) {
+      wowBase = { day: today, chars: {} };
+      changed = true;
+    }
+    let base = wowBase.chars[slug];
+    if (!base) {
+      base = wowBase.chars[slug] = { level, xp };
+      changed = true;
+    } else if (base.xp === null && xp !== null && level === base.level) {
+      base.xp = xp;                                    // experience became readable during the day: count from now
+      changed = true;
+    }
+    if (changed) localStorage.setItem("wowBase", JSON.stringify(wowBase));
+    return base;
+  }
+
+  // "+2 levels today", "+12,345 xp today", or "" when nothing was gained.
+  function wowTodayText(base, level, xp) {
+    if (level > base.level) {
+      const levels = level - base.level;
+      return `+${levels} level${levels > 1 ? "s" : ""} today`;
+    }
+    if (xp !== null && base.xp !== null && xp > base.xp) return `+${fmt(xp - base.xp)} xp today`;
+    return "";
+  }
+
   function wowChar() {
     const p = wowState.profile;
     if (!p) return null;
+    const xp = typeof p.experience === "number" ? p.experience : null;
+    const today = wowTodayText(wowDayBase(wowSlug(wowActive), p.level, xp), p.level, xp);
     const nm = (x) => (x && (x.name || x)) || "";
     const first = p.name || wowActive;
     const name = p.surname && !first.includes(p.surname) ? `${first} ${p.surname}` : first;
@@ -1642,6 +1682,7 @@
     const cls = nm(p.character_class);
     return {
       name, level: p.level, cls, race: nm(p.race), faction: nm(p.faction), guild: nm(p.guild),
+      today,                                           // e.g. "+1 level today"; "" when nothing gained
       color: WOW_CLASS[cls] || "#f8b700",
       ilvl: p.equipped_item_level || p.average_item_level || 0,
       ach: p.achievement_points || 0,
@@ -1965,7 +2006,8 @@
         </div>
         <div class="total-xp">Level ${c.level}</div>
         <div class="lvbar"><div style="width:${pct.toFixed(1)}%"></div></div>
-        <div class="xp-foot"><span class="dim">${c.level >= c.max ? "Max level" : `${c.max - c.level} levels to ${c.max}`}</span><span class="dim">${c.ilvl ? `ilvl ${c.ilvl}` : ""}</span></div>
+        <div class="xp-foot">${c.today ? `<span class="xp-today">${c.today}</span>`
+          : `<span class="dim">${c.level >= c.max ? "Max level" : `${c.max - c.level} levels to ${c.max}`}</span>`}<span class="dim">${c.ilvl ? `ilvl ${c.ilvl}` : ""}</span></div>
         <div class="updated">${LOCAL_FILE ? "Preview data" : c.lastLogin ? `Last played ${ago(c.lastLogin)}` : ""}</div>
       </div>`;
   }
