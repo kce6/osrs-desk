@@ -115,6 +115,7 @@ A new widget is one entry in `WIDGETS` in `app.js`:
 |---|---|
 | Tap the animations | Next scene |
 | Swipe left / right | Next / previous layout |
+| Swipe up / down | Menu bar at the top: **⚙ Settings**, **Move blocks** (edit mode), **Close**. It hides by itself after 8 seconds |
 | Press and hold | Edit mode: tap two blocks to swap them, or one block and **Change block** to pick what it shows; **⚙ Settings**, **Reset** or **Done** |
 | Tap the GE ticker | Watchlist: search items with the on-screen keyboard, tap to add, ✕ to remove |
 | Tap at night | Wake the screen for a couple of minutes |
@@ -130,7 +131,7 @@ A new widget is one entry in `WIDGETS` in `app.js`:
 
 ### Settings menu
 
-Press and hold anywhere, then tap **⚙ Settings**. Seven tabs:
+Swipe up or down anywhere, then tap **⚙ Settings** (or press and hold, then tap **⚙ Settings**). Seven tabs:
 
 * **Display:** layout, games, 12/24-hour clock, °F/°C, ticker speed, GE and
   auction prices on/off, edit the GE watchlist.
