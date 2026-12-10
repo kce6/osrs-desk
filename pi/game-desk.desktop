@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Game Desk
+Comment=Start the Game Desk display full-screen
+Exec=sh -c 'exec "$HOME/osrs-desk/pi/kiosk.sh"'
+Icon=applications-games
+Terminal=false
+Categories=Game;

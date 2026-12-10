@@ -342,7 +342,8 @@
     stageEl = document.createElement("div");
     stageEl.className = "stage-fit";
     stageEl.innerHTML = `<div class="stage-inner"><div id="scene" class="scene"></div><div class="timer"><div id="timer-bar" class="timer-bar"></div></div></div>
-      <button class="game-pill" hidden></button>`;   // tap: OSRS + WoW → OSRS → WoW
+      <button class="game-pill" hidden></button>
+      <div class="pin-tag">Held · tap to carry on</div>`;   // pill tap: OSRS + WoW → OSRS → WoW
   }
 
   // Scenes are designed at 830x754. Scale them to fit the stage's slot, and let
@@ -408,7 +409,7 @@
        swipe up / down           -> menu bar (Settings, Move blocks); hides by itself
        press and hold (0.8 s)    -> edit mode: tap two blocks to swap them
      Keyboard (handy over VNC or with a keyboard plugged in):
-       ← / →  layouts    space  next scene    e  edit mode    m  menu bar
+       ← / →  layouts    space  next scene    e  edit mode    m  menu bar    p  page picker
   */
   let editing = false, picked = null, editTimer = null;
   let menuOpen = false, menuTimer = null;
@@ -423,8 +424,10 @@
 
   function menuTap(btn) {
     showMenu(false);
-    if (btn.dataset.menu === "settings") openSettings();   // (Close needs nothing more)
+    if (btn.dataset.menu === "pages") openPages();
+    if (btn.dataset.menu === "settings") openSettings();
     if (btn.dataset.menu === "edit") setEditing(true);
+    if (btn.dataset.menu === "quit") openQuit();           // (Close needs nothing more)
   }
 
   function setEditing(on) {
@@ -492,6 +495,7 @@
 
   function nextNow() {
     if (FORCED) return;
+    releasePage();                                     // a tap on a held page lets the rotation carry on
     clearTimeout(timer);
     show(nextScene());
   }
@@ -544,6 +548,17 @@
         if (btn) settingsAction(btn);
         return;
       }
+      if (pagesOpen) {                                 // the page picker: a button, or outside the box to close
+        const btn = ev.target.closest("[data-p]");
+        if (btn) pagesAction(btn);
+        else if (!ev.target.closest(".wl-box")) closePages();
+        return;
+      }
+      if (quitOpen) {                                  // the quit question: Cancel, or the start of the hold
+        const btn = ev.target.closest("[data-q]");
+        if (btn) quitAction(btn, ev);
+        return;
+      }
       down = { x: ev.clientX, y: ev.clientY, target: ev.target };
       longPressed = false;
       clearTimeout(pressTimer);
@@ -554,13 +569,15 @@
       }
       pressTimer = setTimeout(() => { longPressed = true; setEditing(!editing); }, LONG_PRESS_MS);
     });
-    document.addEventListener("pointercancel", () => { clearTimeout(pressTimer); holdTicker(false); down = null; });
+    document.addEventListener("pointercancel", () => { clearTimeout(pressTimer); holdTicker(false); cancelQuitHold(); down = null; });
     document.addEventListener("pointermove", (ev) => {
+      if (quitHold && Math.hypot(ev.clientX - quitHold.x, ev.clientY - quitHold.y) > QUIT_SLOP) cancelQuitHold();
       if (down && Math.hypot(ev.clientX - down.x, ev.clientY - down.y) > TAP_SLOP) clearTimeout(pressTimer);
     });
     document.addEventListener("pointerup", (ev) => {
       clearTimeout(pressTimer);
       holdTicker(false);
+      cancelQuitHold();                                // letting go before the 2 seconds are up
       const press = down;
       down = null;
       if (!press || longPressed) return;
@@ -574,6 +591,9 @@
       if (wakeIfNight()) return;
       if (watchOpen) return watchKey(ev);
       if (settingsOpen) return settingsKey(ev);
+      if (pagesOpen) { if (ev.key === "Escape") closePages(); return; }
+      if (quitOpen) { if (ev.key === "Escape") closeQuit(); return; }
+      if (ev.key === "p") return openPages();
       if (ev.key === "g") return openWatch();
       if (ev.key === "s") return openSettings();
       if (ev.key === "m") return showMenu(!menuOpen);
@@ -736,6 +756,142 @@
     if (INFO_SCENES[sc.type]) return INFO_SCENES[sc.type]();
     if (sc.type === "max") return maxScene();
     return skillScene(sc.skill);
+  }
+
+  /* ---------------- page picker (swipe menu → Pages, or "p") ----------------
+     Every page of the big panel as a button. A picked page is held on screen
+     until the panel is tapped; then the rotation carries on where it was.
+     A page that has no data yet is greyed out and says why. */
+  let pagesOpen = false, pinned = null;
+  const PINNED_REFRESH_MS = 5 * 60 * 1000;
+  const PAGE_GROUPS = [
+    { title: "Old School RuneScape", pages: [["max", "Max cape"], ["stats", "Stats"], ["gains", "Gains"], ["pets", "Pet odds"], ["clan", "Clan"]] },
+    { title: "World of Warcraft", pages: [["wow", "Portrait"], ["wowgear", "Gear"], ["wowstats", "Adventures"], ["wowguild", "Guild"],
+      ["wowdrops", "Drop hunt"], ["wowraids", "Raids"]] },
+    { title: "Other", pages: [["sports", "Sports"]] },
+  ];
+  const WOW_PAGE_NEEDS = {
+    wowgear: "No gear data yet", wowstats: "No statistics yet", wowguild: "No guild data yet",
+    wowdrops: "Pick a drop in Settings, WoW", wowraids: "After the first raid boss kill",
+  };
+
+  // Why a page cannot be shown right now ("" when it can). The Games setting is
+  // not a reason: picking a page by hand works in any mode.
+  function pageBlocked(type) {
+    if (type === "sports") return available("sports") ? "" : "Add teams in Settings, Sports";
+    if (WOW_SCENES[type]) {
+      if (!wowReady()) return "No WoW character loaded";
+      return wowSceneOk(type) ? "" : WOW_PAGE_NEEDS[type];
+    }
+    if (!hs) return "Waiting for the hiscores";
+    if (type === "gains" && !(wom && wom.week)) return "Wise Old Man not reached yet";
+    if (type === "clan" && !(wom && wom.group)) return "Wise Old Man not reached yet";
+    return "";
+  }
+
+  function pageButtonHtml(type, label, skill) {
+    const why = pageBlocked(type);
+    return `<button data-p="${type}" data-skill="${skill ? skill.name : ""}" class="${why ? "off" : ""}">${
+      skill ? img(skill.icon) : ""}<span>${label}</span>${why ? `<small>${why}</small>` : ""}</button>`;
+  }
+
+  function renderPages() {
+    const groups = PAGE_GROUPS.map((g) => `
+        <h3>${g.title}</h3>
+        <div class="pg-row">${g.pages.map(([type, label]) => pageButtonHtml(type, label)).join("")}</div>`).join("");
+    const skills = SKILLS.slice().sort((a, b) => a.name.localeCompare(b.name));
+    $("pages").innerHTML = `
+      <div class="wl-box">
+        <div class="wl-head"><h2>Pages</h2><button data-p="close">Close</button></div>
+        <p class="pg-hint">Tap a page to hold it on screen. Tap the page itself to carry on.</p>
+        ${groups}
+        <h3>Skills</h3>
+        <div class="pg-row pg-skills">${skills.map((s) => pageButtonHtml("skill", s.name, s)).join("")}</div>
+      </div>`;
+  }
+
+  function openPages() {
+    showMenu(false);
+    pagesOpen = true;
+    document.body.classList.add("paging");
+    renderPages();
+  }
+  function closePages() {
+    pagesOpen = false;
+    document.body.classList.remove("paging");
+    $("pages").innerHTML = "";
+  }
+  function pagesAction(btn) {
+    if (btn.dataset.p === "close") return closePages();
+    if (btn.classList.contains("off")) return toast(btn.querySelector("small").textContent);
+    const skill = SKILLS.find((s) => s.name === btn.dataset.skill);
+    closePages();
+    holdPage(skill ? { type: "skill", skill } : { type: btn.dataset.p });
+  }
+
+  // Show one page and keep it there until releasePage() (a tap on the panel).
+  function holdPage(sc) {
+    pinned = sc;
+    document.body.classList.add("pinned");
+    show(sc);
+  }
+  function releasePage() {
+    pinned = null;
+    document.body.classList.remove("pinned");
+  }
+
+  /* ---------------- quit (swipe menu → Quit) ----------------
+     Closes the kiosk browser, to get at the Pi's desktop without a keyboard.
+     The question is answered by holding the button for 2 seconds, so a stray
+     tap cannot do it. server.py does the closing (a page cannot close a kiosk
+     window by itself); pi/game-desk.desktop is the icon that starts it again. */
+  let quitOpen = false, quitHold = null;
+  const QUIT_HOLD_MS = 2000;
+  const QUIT_SLOP = 40;         // px the finger may wander during the hold
+
+  function openQuit() {
+    showMenu(false);
+    quitOpen = true;
+    document.body.classList.add("quitting");
+    $("quit").innerHTML = `
+      <div class="wl-box quit-box">
+        <h2>Quit Game Desk?</h2>
+        <p>This closes the display and shows the Raspberry Pi desktop.</p>
+        <button data-q="hold" class="quit-hold"><span class="fill" style="transition-duration:${QUIT_HOLD_MS}ms"></span><span class="txt">Hold for 2 seconds to quit</span></button>
+        <button data-q="cancel">Cancel</button>
+        <p class="quit-how"><b>To start it again:</b> double-tap the <b>Game Desk</b> icon on the desktop.<br>
+          It also starts by itself whenever the Pi is switched on.</p>
+      </div>`;
+  }
+  function closeQuit() {
+    cancelQuitHold();
+    quitOpen = false;
+    document.body.classList.remove("quitting");
+    $("quit").innerHTML = "";
+  }
+  function quitAction(btn, ev) {
+    if (btn.dataset.q === "cancel") return closeQuit();
+    btn.classList.add("holding");                      // the bar fills while the finger stays down
+    quitHold = { x: ev.clientX, y: ev.clientY, timer: setTimeout(quitNow, QUIT_HOLD_MS) };
+  }
+  function cancelQuitHold() {
+    if (!quitHold) return;
+    clearTimeout(quitHold.timer);
+    quitHold = null;
+    const btn = document.querySelector("#quit .quit-hold");
+    if (btn) btn.classList.remove("holding");
+  }
+  async function quitNow() {
+    quitHold = null;
+    if (LOCAL_FILE) { closeQuit(); return toast("Quit only works on the Pi"); }
+    try {
+      const r = await fetch("/api/quit", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+      const answer = await r.json();
+      if (!answer.ok) throw new Error(answer.error || `HTTP ${r.status}`);
+    } catch (e) {
+      closeQuit();                                     // (when it works the browser is gone before this line)
+      toast(`Could not quit: ${e.message}`);
+    }
   }
 
   /* ---------------- Wise Old Man: gains, clan, competitions ---------------- */
@@ -981,7 +1137,7 @@
     const stage = $("scene");
     const old = stage.firstElementChild;
     if (old) { old.classList.add("out"); setTimeout(() => old.remove(), 500); }
-    if (sc.type === "wow" && !FORCED && C.wow.show === "turns") pickWowActive(true);   // next character's turn
+    if (sc.type === "wow" && !FORCED && !pinned && C.wow.show === "turns") pickWowActive(true);   // next character's turn
     stage.insertAdjacentHTML("beforeend", sceneHtml(sc));
 
     const secs = INFO_SCENES[sc.type] || (WOW_SCENES[sc.type] && sc.type !== "wow") ? C.statsSeconds : C.sceneSeconds;
@@ -990,6 +1146,12 @@
     bar.style.transition = "none";
     bar.style.width = "0";
     void bar.offsetWidth;
+    if (pinned) {                                      // held from the page picker: no countdown
+      bar.style.width = "100%";
+      clearTimeout(timer);
+      timer = setTimeout(() => show(pinned), PINNED_REFRESH_MS);   // drawn again now and then, so its numbers stay fresh
+      return;
+    }
     if (FORCED) { bar.style.width = "40%"; return; }
     bar.style.transition = `width ${secs}s linear`;
     bar.style.width = "100%";

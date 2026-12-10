@@ -26,6 +26,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -572,6 +573,29 @@ def wifi_status():
             "ssid": cur["ssid"] if cur else None, "signal": cur["signal"] if cur else 0}
 
 
+# pi/kiosk.sh writes the kiosk browser's process ID here, so that Quit closes that
+# browser and no other.
+KIOSK_PID_FILE = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "osrs-desk-kiosk.pid")
+
+
+def quit_kiosk():
+    """Closes the kiosk browser that pi/kiosk.sh started (swipe menu -> Quit)."""
+    try:
+        with open(KIOSK_PID_FILE) as f:
+            pid = int(f.read().strip())
+    except (OSError, ValueError):
+        return {"ok": False, "error": "the browser was not started by pi/kiosk.sh"}
+    try:
+        with open(f"/proc/{pid}/cmdline", "rb") as f:
+            command_line = f.read()
+    except OSError:
+        return {"ok": False, "error": "the kiosk browser is not running"}
+    if b"--kiosk" not in command_line:
+        return {"ok": False, "error": "that process is not the kiosk browser"}
+    os.kill(pid, signal.SIGTERM)
+    return {"ok": True}
+
+
 def wifi_connect(ssid, password):
     if not NMCLI:
         return {"ok": False, "error": "NetworkManager (nmcli) isn't available"}
@@ -673,11 +697,17 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         return self.send_bytes(json.dumps(obj).encode(), "application/json", status=status)
 
     def do_POST(self):
-        if urllib.parse.urlparse(self.path).path != "/api/wifi/connect":
+        path = urllib.parse.urlparse(self.path).path
+        if path not in ("/api/wifi/connect", "/api/quit"):
             return self.send_error(404)
-        # Only the dashboard itself may change Wi-Fi (not some other web page).
+        # Only the dashboard itself may change Wi-Fi or close the browser (not some other web page).
         if self.headers.get("Origin") not in LOCAL_ORIGINS or self.headers.get("Content-Type") != "application/json":
             return self.send_error(403)
+        if path == "/api/quit":
+            try:
+                return self.send_json(quit_kiosk())
+            except OSError as e:
+                return self.send_json({"ok": False, "error": str(e)[:160]})
         length = int(self.headers.get("Content-Length") or 0)
         if length > 1024:
             return self.send_error(413)
