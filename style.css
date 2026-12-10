@@ -350,6 +350,7 @@ body.editing #editbar { display: flex; }
           mask-image: linear-gradient(90deg, transparent, #000 3%, #000 97%, transparent);
 }
 .tk-track { display: inline-flex; white-space: nowrap; animation: tick linear infinite; }
+.tk-track.held { animation-play-state: paused; }
 @keyframes tick { from { transform: translateX(0); } to { transform: translateX(-50%); } }
 .tk { display: inline-flex; align-items: center; gap: 8px; padding-right: 44px; font-size: min(19px, 42cqh); text-shadow: var(--shadow); }
 .tk img { width: min(28px, 60cqh); height: min(28px, 60cqh); object-fit: contain; image-rendering: pixelated; filter: drop-shadow(1px 1px 0 #000); }
@@ -399,6 +400,7 @@ body.editing #editbar { display: flex; }
 .wow-view .skill-name { color: var(--white); }
 .wow-view .bar200 .fill { background: linear-gradient(180deg, var(--accent), color-mix(in srgb, var(--accent) 55%, #000)); }
 .wow-av { width: 48px; height: 48px; border-radius: 10px; object-fit: cover; flex: none; border: 2px solid var(--accent, var(--orange)); }
+.osrs-av { width: 48px; height: 48px; object-fit: contain; flex: none; image-rendering: pixelated; filter: drop-shadow(2px 2px 0 #000); }
 .wow-av.big { width: 140px; height: 140px; border-radius: 22px; font-size: 72px; }
 .wow-av-letter { display: inline-flex; align-items: center; justify-content: center; color: var(--accent); background: #10141a; font-size: 26px; }
 
@@ -410,6 +412,7 @@ body.editing #editbar { display: flex; }
 @container (min-height: 150px) {
   .w-wow { flex-direction: column; text-align: center; gap: 8px; }
   .w-wow .wow-av { width: 72px; height: 72px; border-radius: 14px; }
+  .w-wow .osrs-av { width: 72px; height: 72px; }
   .w-wow .lv { margin: 0; font-size: min(40px, 12cqw); }
 }
 .w-xp.game-wow .total-xp { color: var(--white); }

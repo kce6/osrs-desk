@@ -244,6 +244,7 @@
       title: "Player",
       html() {
         if (gameMode() === "wow") return wowCardHtml();   // WoW-only mode: the WoW character instead
+        if (featuredGame() === "wow") return wowCardHtml();   // both games, WoW tapped to the front
         if (!hs) return `<div class="w-xp"><div class="label">Waiting for hiscores…</div></div>`;
         const overall = skill("Overall");
         const mins = Math.floor((Date.now() - lastOk) / 60000);
@@ -400,6 +401,8 @@
 
   /* ---------------- touch: tap, swipe, long-press edit ----------------
        tap the animations        -> next scene
+       tap the small game strip  -> that game takes the large Player block
+       touch and hold the ticker -> the scrolling stops until you let go
        swipe left / right        -> next / previous layout
        press and hold (0.8 s)    -> edit mode: tap two blocks to swap them
      Keyboard (handy over VNC or with a keyboard plugged in):
@@ -494,13 +497,21 @@
       down = { x: ev.clientX, y: ev.clientY, target: ev.target };
       longPressed = false;
       clearTimeout(pressTimer);
+      if (!editing && ev.target.closest('.slot[data-widget="ticker"]')) {
+        down.at = Date.now();                          // on the ticker a press holds the scrolling instead
+        holdTicker(true);
+        return;
+      }
       pressTimer = setTimeout(() => { longPressed = true; setEditing(!editing); }, 800);
     });
+    document.addEventListener("pointercancel", () => { holdTicker(false); down = null; });
     document.addEventListener("pointermove", (ev) => {
       if (down && Math.hypot(ev.clientX - down.x, ev.clientY - down.y) > 15) clearTimeout(pressTimer);
     });
     document.addEventListener("pointerup", (ev) => {
       clearTimeout(pressTimer);
+      holdTicker(false);
+      if (down && down.at && Date.now() - down.at > 400) { down = null; return; }   // that was a hold to read, not a tap
       if (!down || longPressed) { down = null; return; }
       const dx = ev.clientX - down.x, dy = ev.clientY - down.y;
       const target = down.target;
@@ -512,6 +523,7 @@
       else if (target.closest(".game-pill")) cycleGames();
       else if (target.closest('.slot[data-widget="stage"]')) nextNow();
       else if (target.closest('.slot[data-widget="ticker"]')) openWatch();
+      else if (target.closest('.slot[data-widget="wow"]')) swapFeatured();
     });
     document.addEventListener("keydown", (ev) => {
       if (wakeIfNight()) return;
@@ -1099,6 +1111,24 @@
       e.tag ? `<span class="tt">${e.tag}</span>` : ""}<span class="tp">${e.min ? gold(e.min) : `<span class="dim">none for sale</span>`}</span>${chg}</span>`;
   }
 
+  // Touch and hold the ticker to stop the scrolling; letting go continues it.
+  // The scroll position comes from tickerClock(), which does not advance while
+  // held, so a re-render during or after a hold does not make the ticker jump.
+  let tickerHeldAt = 0, tickerPausedMs = 0;
+  function tickerClock() {
+    return (tickerHeldAt || Date.now()) - tickerPausedMs;
+  }
+  function holdTicker(on) {
+    if (on === !!tickerHeldAt) return;
+    if (on) {
+      tickerHeldAt = Date.now();
+    } else {
+      tickerPausedMs += Date.now() - tickerHeldAt;
+      tickerHeldAt = 0;
+    }
+    document.querySelectorAll(".tk-track").forEach((t) => t.classList.toggle("held", on));
+  }
+
   // One ticker for both games: GE prices, then auction house prices. Each can be turned
   // off (Settings → Display), and a single-game mode shows only that game's prices.
   WIDGETS.ticker = {
@@ -1119,9 +1149,9 @@
         : (geHtml.length ? tag("GE", "in") + geHtml.join("") : "") + (ahHtml.length ? tag("AH", "in") + ahHtml.join("") : "");
       // Continuous scroll: the negative delay keeps the position steady across re-renders.
       const dur = Math.max(20, (geHtml.length + ahHtml.length) * C.ticker.secondsPerItem);
-      const delay = ((Date.now() / 1000) % dur).toFixed(1);
+      const delay = ((tickerClock() / 1000) % dur).toFixed(3);   // to the millisecond, so a re-render does not nudge it
       return box(`${only ? tag(only) : ""}
-          <div class="tk-window"><div class="tk-track" style="animation-duration:${dur}s;animation-delay:-${delay}s">${items}${items}</div></div>`);
+          <div class="tk-window"><div class="tk-track${tickerHeldAt ? " held" : ""}" style="animation-duration:${dur}s;animation-delay:-${delay}s">${items}${items}</div></div>`);
     },
   };
 
@@ -1857,6 +1887,32 @@
         <span class="lv"><small>Lv</small>${c.level}</span>
       </div>`;
   }
+  // The same strip for OSRS, used when WoW has the large Player block.
+  function osrsCompactHtml() {
+    let totalLevel = 0;
+    for (const s of hs.skills) {
+      if (s.name !== "Overall" && s.name !== "Sailing") totalLevel += Math.max(1, s.level);
+    }
+    return `
+      <div class="w-wow game-osrs" style="--accent:var(--yellow)">
+        ${img("Max cape.png", "osrs-av")}
+        <div class="nm"><span class="k">Old School RuneScape</span>${esc(C.player)}</div>
+        <span class="lv"><small>Lv</small>${fmt(totalLevel)}</span>
+      </div>`;
+  }
+
+  // With both games on, one has the large Player block and the other the small
+  // strip. Tapping the strip swaps them; the choice is saved with the layout.
+  function featuredGame() {
+    return gameMode() === "both" && saved.featured === "wow" ? "wow" : "osrs";
+  }
+  function swapFeatured() {
+    if (gameMode() !== "both") return;
+    saved.featured = featuredGame() === "wow" ? "osrs" : "wow";
+    saveLayout();
+    updateWidgets();
+  }
+
   function wowCardHtml() {
     const c = wowChar();
     const pct = Math.min(100, (c.level / c.max) * 100);
@@ -1889,7 +1945,13 @@
   WIDGETS.wow = {
     title: "WoW character", tick: true,
     // In OSRS-only mode this block shows the OSRS resets instead; in WoW-only mode, the WoW resets.
-    html: () => { const g = gameMode(); return g === "osrs" ? osrsResetsHtml() : g === "wow" ? wowResetsHtml() : wowCompactHtml(); },
+    // With both games on it is the strip of the game that is not featured (tap it to swap).
+    html: () => {
+      const g = gameMode();
+      if (g === "osrs") return osrsResetsHtml();
+      if (g === "wow") return wowResetsHtml();
+      return featuredGame() === "wow" ? osrsCompactHtml() : wowCompactHtml();
+    },
   };
 
   // Which game(s) to show right now: the setting, adjusted for what has data.

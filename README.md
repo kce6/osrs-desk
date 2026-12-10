@@ -114,8 +114,10 @@ A new widget is one entry in `WIDGETS` in `app.js`:
 | Gesture | Does |
 |---|---|
 | Tap the animations | Next scene |
+| Tap the small game strip | With both games on: that game takes the large Player block and the other moves to the strip (level only). Saved |
 | Swipe left / right | Next / previous layout |
 | Press and hold | Edit mode: tap two blocks to swap them, or one block and **Change block** to pick what it shows; **⚙ Settings**, **Reset** or **Done** |
+| Touch and hold the ticker | The scrolling stops so you can read it; let go and it continues. (Press and hold for edit mode works everywhere else) |
 | Tap the GE ticker | Watchlist: search items with the on-screen keyboard, tap to add, ✕ to remove |
 | Tap at night | Wake the screen for a couple of minutes |
 
