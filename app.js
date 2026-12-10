@@ -410,13 +410,14 @@
        swipe up / down           -> menu bar (Settings, Move blocks); hides by itself
        press and hold (0.8 s)    -> edit mode: tap two blocks to swap them
      Keyboard (handy over VNC or with a keyboard plugged in):
-       ← / →  layouts    space  next scene    e  edit mode    m  menu bar    p  page picker
+       ← / →  layouts    space  next scene    e  edit mode    m  menu bar    p  page picker    h  help
   */
   let editing = false, picked = null, editTimer = null;
   let menuOpen = false, menuTimer = null;
 
   // The menu bar slides in from the top and hides again after 8 seconds.
   function showMenu(on) {
+    if (on) menuHintDone();
     menuOpen = on;
     document.getElementById("menubar").classList.toggle("show", on);
     clearTimeout(menuTimer);
@@ -428,6 +429,7 @@
     if (btn.dataset.menu === "pages") openPages();
     if (btn.dataset.menu === "settings") openSettings();
     if (btn.dataset.menu === "edit") setEditing(true);
+    if (btn.dataset.menu === "help") openHelp();
     if (btn.dataset.menu === "quit") openQuit();           // (Close needs nothing more)
   }
 
@@ -551,6 +553,7 @@
         return;
       }
       if (itemOpen) { closeItem(); return; }           // a gear tooltip: any touch closes it
+      if (helpOpen) { closeHelp(); return; }           // so does the help sheet
       if (pagesOpen) {                                 // the page picker: a button, or outside the box to close
         const btn = ev.target.closest("[data-p]");
         if (btn) pagesAction(btn);
@@ -595,6 +598,8 @@
       if (watchOpen) return watchKey(ev);
       if (settingsOpen) return settingsKey(ev);
       if (itemOpen) return closeItem();
+      if (helpOpen) return closeHelp();
+      if (ev.key === "h" || ev.key === "?") return openHelp();
       if (pagesOpen) { if (ev.key === "Escape") closePages(); return; }
       if (quitOpen) { if (ev.key === "Escape") closeQuit(); return; }
       if (ev.key === "p") return openPages();
@@ -852,6 +857,85 @@
   function releasePage() {
     pinned = null;
     document.body.classList.remove("pinned");
+  }
+
+  /* ---------------- help sheet (swipe menu → Help, or "h") ----------------
+     One screen: a small map of the layout in use and what a touch does on its
+     blocks, next to the gestures that work anywhere and what the menu holds.
+     The map is drawn from the same layout data as the screen itself, so it
+     follows the layout and any moved blocks. Any touch closes the sheet.
+
+     First start: a line "Swipe up or down for the menu" stays at the top until
+     the menu has been opened once (remembered in localStorage). */
+  let helpOpen = false;
+  const HELP_TOUCH = {          // widget -> what a touch on it does
+    stage: "Tap for the next page. On the WoW Gear page, tap a piece for its tooltip. The pill at its top right picks the games.",
+    wow: "Tap and this game takes the large Player block.",
+    ticker: "Tap for the watchlist. Touch and hold to stop the scrolling.",
+  };
+  const HELP_GESTURES = [
+    ["Swipe left or right", "Next or previous layout"],
+    ["Swipe up or down", "The menu bar"],
+    ["Press and hold", "Move blocks: tap two blocks to swap them"],
+    ["Tap at night", "Wakes the screen for a few minutes"],
+  ];
+  const HELP_MENU = [
+    ["Pages", "Go straight to any page and hold it there"],
+    ["Settings", "Display, pages, night mode, players, sports, Wi-Fi"],
+    ["Move blocks", "Rearrange this layout or change a block"],
+    ["Quit", "Close the display (hold the button for 2 seconds)"],
+  ];
+
+  function helpMapHtml() {
+    const L = C.layouts[current];
+    const blocks = Object.entries(slotsFor(current)).map(([slotName, widget]) => `
+          <div class="hm-block${HELP_TOUCH[widget] ? " touch" : ""}" style="grid-area:${slotName}">
+            <b>${(WIDGETS[widget] || {}).title || widget}</b>
+          </div>`).join("");
+    return `<div class="help-map" style="grid-template-columns:${L.columns};grid-template-rows:${L.rows};grid-template-areas:${
+      L.areas.map((r) => `'${r}'`).join(" ")}">${blocks}</div>`;
+  }
+
+  function openHelp() {
+    showMenu(false);
+    helpOpen = true;
+    document.body.classList.add("helping");
+    const rows = (list) => list.map(([what, does]) => `<div class="hr"><b>${what}</b><span>${does}</span></div>`).join("");
+    const onScreen = Object.values(slotsFor(current)).filter((widget) => HELP_TOUCH[widget]);
+    const touchRows = rows(onScreen.map((widget) => [WIDGETS[widget].title, HELP_TOUCH[widget]]));
+    $("help").innerHTML = `
+      <div class="wl-box help-box">
+        <div class="wl-head"><h2>How to use Game Desk</h2><span class="dim">tap anywhere to close</span></div>
+        <div class="help-cols">
+          <div>
+            <h3>This layout (${C.layouts[current].name || current})</h3>
+            <div class="help-map-frame">${helpMapHtml()}</div>
+            <h3>The highlighted blocks react to a touch</h3>
+            <div class="help-touch">${touchRows}</div>
+          </div>
+          <div>
+            <h3>Anywhere on the screen</h3>
+            ${rows(HELP_GESTURES)}
+            <h3>In the menu</h3>
+            ${rows(HELP_MENU)}
+          </div>
+        </div>
+      </div>`;
+  }
+  function closeHelp() {
+    helpOpen = false;
+    document.body.classList.remove("helping");
+    $("help").innerHTML = "";
+  }
+
+  const MENU_HINT_KEY = "osrsDeskMenuHint";
+  function showMenuHint() {
+    if (!localStorage.getItem(MENU_HINT_KEY)) document.body.classList.add("hinting");
+  }
+  function menuHintDone() {
+    if (!document.body.classList.contains("hinting")) return;
+    document.body.classList.remove("hinting");
+    localStorage.setItem(MENU_HINT_KEY, "1");
   }
 
   /* ---------------- quit (swipe menu → Quit) ----------------
@@ -2906,6 +2990,7 @@
       case "resetall":
         if (!resetArmed) { resetArmed = true; break; }
         localStorage.removeItem(SETTINGS_KEY);
+        localStorage.removeItem(MENU_HINT_KEY);         // a fresh start shows "Swipe up or down for the menu" again
         toast("Settings reset");
         setTimeout(() => location.reload(), 400);
         return;
@@ -3024,6 +3109,7 @@
       await Promise.all([loadHiscores(), loadWow()]);
     }
     show(FORCED ? forcedScene() : nextScene());
+    showMenuHint();
   }
 
   start();

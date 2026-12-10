@@ -116,8 +116,9 @@ A new widget is one entry in `WIDGETS` in `app.js`:
 | Tap the animations | Next scene |
 | Tap the small game strip | With both games on: that game takes the large Player block and the other moves to the strip (level only). Saved |
 | Swipe left / right | Next / previous layout |
-| Swipe up / down | Menu bar at the top: **Pages**, **⚙ Settings**, **Move blocks** (edit mode), **Quit**, **Close**. It hides by itself after 8 seconds |
+| Swipe up / down | Menu bar at the top: **Pages**, **⚙ Settings**, **Move blocks** (edit mode), **Help**, **Quit**, **Close**. It hides by itself after 8 seconds. Until it has been opened once, a line at the top says "Swipe up or down for the menu" |
 | Menu bar → **Pages** | A button for every page of the big panel: the info pages, the WoW pages and each skill. The picked page is held on screen (tag "Held · tap to carry on") until you tap it; then the rotation carries on. A page with no data yet is greyed out and says why |
+| Menu bar → **Help** | One screen: a small map of the layout in use with the blocks that react to a touch highlighted and explained, the gestures that work anywhere, and what the menu holds. Tap anywhere to close |
 | Menu bar → **Quit** | Asks first; **hold the button for 2 seconds** to close the display and get to the Pi's desktop. The **Game Desk** icon on the desktop starts it again |
 | Press and hold | Edit mode: tap two blocks to swap them, or one block and **Change block** to pick what it shows; **⚙ Settings**, **Reset** or **Done** |
 | Touch and hold the ticker | The scrolling stops so you can read it; let go and it continues. (Press and hold for edit mode works everywhere else) |
