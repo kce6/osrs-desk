@@ -162,9 +162,10 @@
   }
 
   const skill = (name) => hs && hs.skills.find((s) => s.name === name);
-  // Total without Sailing, so it reads as "23 skills, all 99".
-  const totalXp = (d) => d.skills.filter((s) => s.name !== "Overall" && s.name !== "Sailing")
-    .reduce((a, s) => a + Math.max(0, s.xp), 0);
+  // Totals leave Sailing out, so they read as "23 skills, all 99".
+  const countedSkills = (d) => d.skills.filter((s) => s.name !== "Overall" && s.name !== "Sailing");
+  const totalXp = (d) => countedSkills(d).reduce((a, s) => a + Math.max(0, s.xp), 0);
+  const totalLevel = (d) => countedSkills(d).reduce((a, s) => a + Math.max(1, s.level), 0);
 
   // Boss kill counts, raid variants merged, highest first.
   function bossList() {
@@ -244,6 +245,7 @@
       title: "Player",
       html() {
         if (gameMode() === "wow") return wowCardHtml();   // WoW-only mode: the WoW character instead
+        if (featuredGame() === "wow") return wowCardHtml();   // both games, WoW tapped to the front
         if (!hs) return `<div class="w-xp"><div class="label">Waiting for hiscores…</div></div>`;
         const overall = skill("Overall");
         const mins = Math.floor((Date.now() - lastOk) / 60000);
@@ -400,14 +402,33 @@
 
   /* ---------------- touch: tap, swipe, long-press edit ----------------
        tap the animations        -> next scene
+       tap the small game strip  -> that game takes the large Player block
+       touch and hold the ticker -> the scrolling stops until you let go
        swipe left / right        -> next / previous layout
+       swipe up / down           -> menu bar (Settings, Move blocks); hides by itself
        press and hold (0.8 s)    -> edit mode: tap two blocks to swap them
      Keyboard (handy over VNC or with a keyboard plugged in):
-       ← / →  layouts    space  next scene    e  edit mode
+       ← / →  layouts    space  next scene    e  edit mode    m  menu bar
   */
   let editing = false, picked = null, editTimer = null;
+  let menuOpen = false, menuTimer = null;
+
+  // The menu bar slides in from the top and hides again after 8 seconds.
+  function showMenu(on) {
+    menuOpen = on;
+    document.getElementById("menubar").classList.toggle("show", on);
+    clearTimeout(menuTimer);
+    if (on) menuTimer = setTimeout(() => showMenu(false), 8000);
+  }
+
+  function menuTap(btn) {
+    showMenu(false);
+    if (btn.dataset.menu === "settings") openSettings();   // (Close needs nothing more)
+    if (btn.dataset.menu === "edit") setEditing(true);
+  }
 
   function setEditing(on) {
+    if (on) showMenu(false);
     editing = on;
     picked = null;
     document.body.classList.toggle("editing", on);
@@ -475,6 +496,38 @@
     show(nextScene());
   }
 
+  const TAP_SLOP = 15;          // px a finger may wander and still count as a tap or a hold
+  const SWIPE_SIDE = 120;       // px sideways for a layout swipe
+  const SWIPE_VERTICAL = 80;    // px up or down for the menu bar
+  const LONG_PRESS_MS = 800;    // press and hold for edit mode
+  const TICKER_HOLD_MS = 400;   // a press on the ticker longer than this was a hold to read, not a tap
+
+  // A finger moved from where it went down: true when that was a swipe (and it has been acted on).
+  function handleSwipe(dx, dy) {
+    const sideways = Math.abs(dx) > SWIPE_SIDE && Math.abs(dy) < SWIPE_SIDE;
+    const vertical = Math.abs(dy) > SWIPE_VERTICAL && Math.abs(dx) < SWIPE_SIDE;
+    if (!sideways && !vertical) return false;
+    if (editing) return true;                          // no layout change or menu bar while moving blocks
+    if (sideways) cycleLayout(dx < 0 ? 1 : -1);
+    else showMenu(!menuOpen);
+    return true;
+  }
+
+  // A tap that is not on the watchlist or settings (those handle their own buttons).
+  function handleTap(target) {
+    if (menuOpen) {                                    // a tap on a menu button acts, a tap elsewhere closes it
+      const btn = target.closest("[data-menu]");
+      if (btn) menuTap(btn); else showMenu(false);
+      return;
+    }
+    if (editing) return editTap(target);
+    if (target.closest("#netbar")) openWifiSetup();
+    else if (target.closest(".game-pill")) cycleGames();
+    else if (target.closest('.slot[data-widget="stage"]')) nextNow();
+    else if (target.closest('.slot[data-widget="ticker"]')) openWatch();
+    else if (target.closest('.slot[data-widget="wow"]')) swapFeatured();
+  }
+
   function setupInput() {
     let down = null, pressTimer = null, longPressed = false;
     document.addEventListener("pointerdown", (ev) => {
@@ -494,24 +547,28 @@
       down = { x: ev.clientX, y: ev.clientY, target: ev.target };
       longPressed = false;
       clearTimeout(pressTimer);
-      pressTimer = setTimeout(() => { longPressed = true; setEditing(!editing); }, 800);
+      if (!editing && ev.target.closest('.slot[data-widget="ticker"]')) {
+        down.tickerPressAt = Date.now();               // on the ticker a press holds the scrolling instead
+        holdTicker(true);
+        return;
+      }
+      pressTimer = setTimeout(() => { longPressed = true; setEditing(!editing); }, LONG_PRESS_MS);
     });
+    document.addEventListener("pointercancel", () => { clearTimeout(pressTimer); holdTicker(false); down = null; });
     document.addEventListener("pointermove", (ev) => {
-      if (down && Math.hypot(ev.clientX - down.x, ev.clientY - down.y) > 15) clearTimeout(pressTimer);
+      if (down && Math.hypot(ev.clientX - down.x, ev.clientY - down.y) > TAP_SLOP) clearTimeout(pressTimer);
     });
     document.addEventListener("pointerup", (ev) => {
       clearTimeout(pressTimer);
-      if (!down || longPressed) { down = null; return; }
-      const dx = ev.clientX - down.x, dy = ev.clientY - down.y;
-      const target = down.target;
+      holdTicker(false);
+      const press = down;
       down = null;
-      if (Math.abs(dx) > 120 && Math.abs(dy) < 120) { if (!editing) cycleLayout(dx < 0 ? 1 : -1); return; }
-      if (Math.hypot(dx, dy) > 15) return;
-      if (editing) return editTap(target);
-      if (target.closest("#netbar")) openWifiSetup();
-      else if (target.closest(".game-pill")) cycleGames();
-      else if (target.closest('.slot[data-widget="stage"]')) nextNow();
-      else if (target.closest('.slot[data-widget="ticker"]')) openWatch();
+      if (!press || longPressed) return;
+      const dx = ev.clientX - press.x, dy = ev.clientY - press.y;
+      if (handleSwipe(dx, dy)) return;                 // a swipe may start on the ticker too
+      if (Math.hypot(dx, dy) > TAP_SLOP) return;
+      if (press.tickerPressAt && Date.now() - press.tickerPressAt > TICKER_HOLD_MS) return;
+      handleTap(press.target);
     });
     document.addEventListener("keydown", (ev) => {
       if (wakeIfNight()) return;
@@ -519,6 +576,7 @@
       if (settingsOpen) return settingsKey(ev);
       if (ev.key === "g") return openWatch();
       if (ev.key === "s") return openSettings();
+      if (ev.key === "m") return showMenu(!menuOpen);
       if (ev.key === "ArrowRight") cycleLayout(1);
       else if (ev.key === "ArrowLeft") cycleLayout(-1);
       else if (ev.key === " ") nextNow();
@@ -1099,6 +1157,24 @@
       e.tag ? `<span class="tt">${e.tag}</span>` : ""}<span class="tp">${e.min ? gold(e.min) : `<span class="dim">none for sale</span>`}</span>${chg}</span>`;
   }
 
+  // Touch and hold the ticker to stop the scrolling; letting go continues it.
+  // The scroll position comes from tickerClock(), which does not advance while
+  // held, so a re-render during or after a hold does not make the ticker jump.
+  let tickerHeldAt = 0, tickerPausedMs = 0;
+  function tickerClock() {
+    return (tickerHeldAt || Date.now()) - tickerPausedMs;
+  }
+  function holdTicker(on) {
+    if (on === !!tickerHeldAt) return;
+    if (on) {
+      tickerHeldAt = Date.now();
+    } else {
+      tickerPausedMs += Date.now() - tickerHeldAt;
+      tickerHeldAt = 0;
+    }
+    document.querySelectorAll(".tk-track").forEach((t) => t.classList.toggle("held", on));
+  }
+
   // One ticker for both games: GE prices, then auction house prices. Each can be turned
   // off (Settings → Display), and a single-game mode shows only that game's prices.
   WIDGETS.ticker = {
@@ -1119,9 +1195,9 @@
         : (geHtml.length ? tag("GE", "in") + geHtml.join("") : "") + (ahHtml.length ? tag("AH", "in") + ahHtml.join("") : "");
       // Continuous scroll: the negative delay keeps the position steady across re-renders.
       const dur = Math.max(20, (geHtml.length + ahHtml.length) * C.ticker.secondsPerItem);
-      const delay = ((Date.now() / 1000) % dur).toFixed(1);
+      const delay = ((tickerClock() / 1000) % dur).toFixed(3);   // to the millisecond, so a re-render does not nudge it
       return box(`${only ? tag(only) : ""}
-          <div class="tk-window"><div class="tk-track" style="animation-duration:${dur}s;animation-delay:-${delay}s">${items}${items}</div></div>`);
+          <div class="tk-window"><div class="tk-track${tickerHeldAt ? " held" : ""}" style="animation-duration:${dur}s;animation-delay:-${delay}s">${items}${items}</div></div>`);
     },
   };
 
@@ -1555,9 +1631,49 @@
   }
 
   // A flat, display-ready view of the character.
+  /* What a WoW character gained today, like the OSRS "xp today".
+     The first level and experience seen each day are remembered per character.
+     Blizzard gives the experience into the current level, not a lifetime total,
+     so a day with a level-up reads "+1 level today" and other days "+N xp today".
+     A character read from the Armory page (privacy switch off) has no experience
+     value at all: only levels show for it, until the owner turns the switch on. */
+  let wowBase = JSON.parse(localStorage.getItem("wowBase") || "null") || { day: "", chars: {} };
+
+  // The remembered start of today for one character (made on first sight).
+  function wowDayBase(slug, level, xp) {
+    const today = new Date().toDateString();
+    let changed = false;
+    if (wowBase.day !== today) {
+      wowBase = { day: today, chars: {} };
+      changed = true;
+    }
+    let base = wowBase.chars[slug];
+    if (!base) {
+      base = wowBase.chars[slug] = { level, xp };
+      changed = true;
+    } else if (base.xp === null && xp !== null && level === base.level) {
+      base.xp = xp;                                    // experience became readable during the day: count from now
+      changed = true;
+    }
+    if (changed) localStorage.setItem("wowBase", JSON.stringify(wowBase));
+    return base;
+  }
+
+  // "+2 levels today", "+12,345 xp today", or "" when nothing was gained.
+  function wowTodayText(base, level, xp) {
+    if (level > base.level) {
+      const levels = level - base.level;
+      return `+${levels} level${levels > 1 ? "s" : ""} today`;
+    }
+    if (xp !== null && base.xp !== null && xp > base.xp) return `+${fmt(xp - base.xp)} xp today`;
+    return "";
+  }
+
   function wowChar() {
     const p = wowState.profile;
     if (!p) return null;
+    const xp = typeof p.experience === "number" ? p.experience : null;
+    const today = wowTodayText(wowDayBase(wowSlug(wowActive), p.level, xp), p.level, xp);
     const nm = (x) => (x && (x.name || x)) || "";
     const first = p.name || wowActive;
     const name = p.surname && !first.includes(p.surname) ? `${first} ${p.surname}` : first;
@@ -1566,6 +1682,7 @@
     const cls = nm(p.character_class);
     return {
       name, level: p.level, cls, race: nm(p.race), faction: nm(p.faction), guild: nm(p.guild),
+      today,                                           // e.g. "+1 level today"; "" when nothing gained
       color: WOW_CLASS[cls] || "#f8b700",
       ilvl: p.equipped_item_level || p.average_item_level || 0,
       ach: p.achievement_points || 0,
@@ -1850,13 +1967,35 @@
   function wowCompactHtml() {
     const c = wowChar();
     if (!c) return `<div class="w-wow"><div class="dim">${wowState.error === "nokey" ? "WoW: add a Blizzard API key" : wowState.error === "notfound" ? "WoW character not found yet" : "Loading WoW…"}</div></div>`;
+    return gameStripHtml("game-wow", c.color, wowAvatar(c), FLAVOR_NAME[C.wow.flavor] || "WoW", c.name, c.level);
+  }
+  // The small strip of one game: picture, game name over character name, level.
+  function gameStripHtml(gameClass, accent, pictureHtml, gameName, characterName, level) {
     return `
-      <div class="w-wow game-wow" style="--accent:${c.color}">
-        ${wowAvatar(c)}
-        <div class="nm"><span class="k">${FLAVOR_NAME[C.wow.flavor] || "WoW"}</span>${esc(c.name)}</div>
-        <span class="lv"><small>Lv</small>${c.level}</span>
+      <div class="w-wow ${gameClass}" style="--accent:${accent}">
+        ${pictureHtml}
+        <div class="nm"><span class="k">${gameName}</span>${esc(characterName)}</div>
+        <span class="lv"><small>Lv</small>${level}</span>
       </div>`;
   }
+  // The same strip for OSRS, used when WoW has the large Player block.
+  function osrsCompactHtml() {
+    return gameStripHtml("game-osrs", "var(--yellow)", img("Max cape.png", "osrs-av"),
+      "Old School RuneScape", C.player, fmt(totalLevel(hs)));
+  }
+
+  // With both games on, one has the large Player block and the other the small
+  // strip. Tapping the strip swaps them; the choice is saved with the layout.
+  function featuredGame() {
+    return gameMode() === "both" && saved.featured === "wow" ? "wow" : "osrs";
+  }
+  function swapFeatured() {
+    if (gameMode() !== "both") return;
+    saved.featured = featuredGame() === "wow" ? "osrs" : "wow";
+    saveLayout();
+    updateWidgets();
+  }
+
   function wowCardHtml() {
     const c = wowChar();
     const pct = Math.min(100, (c.level / c.max) * 100);
@@ -1867,7 +2006,8 @@
         </div>
         <div class="total-xp">Level ${c.level}</div>
         <div class="lvbar"><div style="width:${pct.toFixed(1)}%"></div></div>
-        <div class="xp-foot"><span class="dim">${c.level >= c.max ? "Max level" : `${c.max - c.level} levels to ${c.max}`}</span><span class="dim">${c.ilvl ? `ilvl ${c.ilvl}` : ""}</span></div>
+        <div class="xp-foot">${c.today ? `<span class="xp-today">${c.today}</span>`
+          : `<span class="dim">${c.level >= c.max ? "Max level" : `${c.max - c.level} levels to ${c.max}`}</span>`}<span class="dim">${c.ilvl ? `ilvl ${c.ilvl}` : ""}</span></div>
         <div class="updated">${LOCAL_FILE ? "Preview data" : c.lastLogin ? `Last played ${ago(c.lastLogin)}` : ""}</div>
       </div>`;
   }
@@ -1889,7 +2029,13 @@
   WIDGETS.wow = {
     title: "WoW character", tick: true,
     // In OSRS-only mode this block shows the OSRS resets instead; in WoW-only mode, the WoW resets.
-    html: () => { const g = gameMode(); return g === "osrs" ? osrsResetsHtml() : g === "wow" ? wowResetsHtml() : wowCompactHtml(); },
+    // With both games on it is the strip of the game that is not featured (tap it to swap).
+    html: () => {
+      const g = gameMode();
+      if (g === "osrs") return osrsResetsHtml();
+      if (g === "wow") return wowResetsHtml();
+      return featuredGame() === "wow" ? osrsCompactHtml() : wowCompactHtml();
+    },
   };
 
   // Which game(s) to show right now: the setting, adjusted for what has data.
@@ -2362,6 +2508,7 @@
   }
 
   function openSettings() {
+    showMenu(false);
     if (watchOpen) closeWatch();
     settingsOpen = true; textEdit = null; resetArmed = false;
     document.body.classList.add("setting");
