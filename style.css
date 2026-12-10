@@ -538,8 +538,8 @@ body.editing #editbar { display: flex; }
 .sp-mini { width: 22px; height: 22px; object-fit: contain; flex: none; display: inline-block; }
 
 /* ---------- watchlist editor, and the other full-screen boxes ---------- */
-#watch, #settings, #pages, #quit { display: none; }
-body.watching #watch, body.setting #settings, body.paging #pages, body.quitting #quit {
+#watch, #settings, #pages, #quit, #item { display: none; }
+body.watching #watch, body.setting #settings, body.paging #pages, body.quitting #quit, body.iteming #item {
   display: flex; position: fixed; inset: 0; z-index: 25; align-items: center; justify-content: center;
   background: rgba(0, 0, 0, .7);
 }
@@ -690,3 +690,18 @@ body.pinned .pin-tag { display: block; }
 #quit .quit-hold .txt { position: relative; }
 .quit-box .quit-how { margin: 18px 0 0; padding-top: 14px; border-top: 1px solid #ffffff22; font-size: 16px; color: var(--dim); line-height: 1.5; }
 .quit-box .quit-how b { color: var(--white); }
+
+/* ---------- gear tooltip (laid out like the game's) ---------- */
+.item-box {
+  width: 480px; max-height: 720px; overflow: hidden; padding: 18px 22px; border-radius: 8px;
+  background: #0b0e16f2; border: 2px solid var(--q); box-shadow: 0 20px 60px #000;
+  font-size: 19px; line-height: 1.38; color: var(--white);
+}
+.item-box .item-name { color: var(--q); font-size: 24px; line-height: 1.2; margin-bottom: 4px; text-shadow: var(--shadow); }
+.item-box .two { display: flex; justify-content: space-between; gap: 16px; }
+.item-box .gold { color: #ffd100; }
+.item-box .green { color: #1eff00; }
+.item-box .grey { color: #9d9d9d; }
+.item-box .gap { margin-top: 10px; }
+.item-box .item-foot { margin-top: 14px; padding-top: 10px; border-top: 1px solid #ffffff22; font-size: 14px; color: var(--dim); }
+.item-box > div { text-align: left; }

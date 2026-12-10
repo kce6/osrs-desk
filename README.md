@@ -121,6 +121,7 @@ A new widget is one entry in `WIDGETS` in `app.js`:
 | Menu bar → **Quit** | Asks first; **hold the button for 2 seconds** to close the display and get to the Pi's desktop. The **Game Desk** icon on the desktop starts it again |
 | Press and hold | Edit mode: tap two blocks to swap them, or one block and **Change block** to pick what it shows; **⚙ Settings**, **Reset** or **Done** |
 | Touch and hold the ticker | The scrolling stops so you can read it; let go and it continues. (Press and hold for edit mode works everywhere else) |
+| Tap a piece on the WoW **Gear** page | The game's tooltip for it: stats, armor, weapon damage, effects, set bonus, durability. The Gear page is held meanwhile; tap anywhere to close the tooltip, tap the page to carry on |
 | Tap the GE ticker | Watchlist: search items with the on-screen keyboard, tap to add, ✕ to remove |
 | Tap at night | Wake the screen for a couple of minutes |
 

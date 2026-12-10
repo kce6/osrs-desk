@@ -404,6 +404,7 @@
   /* ---------------- touch: tap, swipe, long-press edit ----------------
        tap the animations        -> next scene
        tap the small game strip  -> that game takes the large Player block
+       tap a piece of WoW gear   -> its tooltip (and the Gear page is held)
        touch and hold the ticker -> the scrolling stops until you let go
        swipe left / right        -> next / previous layout
        swipe up / down           -> menu bar (Settings, Move blocks); hides by itself
@@ -527,6 +528,7 @@
     if (editing) return editTap(target);
     if (target.closest("#netbar")) openWifiSetup();
     else if (target.closest(".game-pill")) cycleGames();
+    else if (target.closest("[data-gear]")) openItem(Number(target.closest("[data-gear]").dataset.gear));
     else if (target.closest('.slot[data-widget="stage"]')) nextNow();
     else if (target.closest('.slot[data-widget="ticker"]')) openWatch();
     else if (target.closest('.slot[data-widget="wow"]')) swapFeatured();
@@ -548,6 +550,7 @@
         if (btn) settingsAction(btn);
         return;
       }
+      if (itemOpen) { closeItem(); return; }           // a gear tooltip: any touch closes it
       if (pagesOpen) {                                 // the page picker: a button, or outside the box to close
         const btn = ev.target.closest("[data-p]");
         if (btn) pagesAction(btn);
@@ -591,6 +594,7 @@
       if (wakeIfNight()) return;
       if (watchOpen) return watchKey(ev);
       if (settingsOpen) return settingsKey(ev);
+      if (itemOpen) return closeItem();
       if (pagesOpen) { if (ev.key === "Escape") closePages(); return; }
       if (quitOpen) { if (ev.key === "Escape") closeQuit(); return; }
       if (ev.key === "p") return openPages();
@@ -834,6 +838,16 @@
     pinned = sc;
     document.body.classList.add("pinned");
     show(sc);
+  }
+  // The same for the page that is already on screen: nothing is drawn again.
+  function holdCurrentPage(sc) {
+    pinned = sc;
+    document.body.classList.add("pinned");
+    const bar = $("timer-bar");
+    bar.style.transition = "none";
+    bar.style.width = "100%";
+    clearTimeout(timer);
+    timer = setTimeout(() => show(pinned), PINNED_REFRESH_MS);
   }
   function releasePage() {
     pinned = null;
@@ -1920,15 +1934,79 @@
       </div>`;
   }
 
+  // The pieces the Gear page lists, in its order (tabard and shirt are left out).
+  const wowGearItems = () => ((wowState.gear && wowState.gear.equipped_items) || [])
+    .filter((i) => !/TABARD|SHIRT/.test(i.slot && i.slot.type));
+
+  /* Gear tooltip: tap a piece on the Gear page for what the game's own tooltip says.
+     Everything comes from the equipment data that is already loaded (the Armory
+     page and the developer API give the same fields), so nothing is fetched.
+     Opening one holds the Gear page, so that the next piece can be looked at too. */
+  let itemOpen = false;
+  // The text out of one of Blizzard's "display" shapes.
+  const shownText = (x) => (x && (x.display_string || (x.display && x.display.display_string))) || "";
+
+  function itemTipHtml(i) {
+    const lines = [];
+    const add = (text, cls = "") => { if (text) lines.push(`<div class="${cls}">${esc(text)}</div>`); };
+    const pair = (left, right) => { if (left || right) lines.push(`<div class="two"><span>${esc(left || "")}</span><span>${esc(right || "")}</span></div>`); };
+
+    if (i.level && i.level.value) add(`Item Level ${i.level.value}`, "gold");
+    add(i.binding && i.binding.name);
+    add(typeof i.unique_equipped === "string" ? i.unique_equipped : shownText(i.unique_equipped));
+    pair(i.inventory_type && i.inventory_type.name, i.is_subclass_hidden ? "" : i.item_subclass && i.item_subclass.name);
+    if (i.weapon) {
+      pair(shownText(i.weapon.damage), shownText(i.weapon.attack_speed));
+      add(shownText(i.weapon.dps));
+    }
+    if (i.armor) add(shownText(i.armor) || `${i.armor.value} Armor`);
+    if (i.shield_block) add(shownText(i.shield_block) || `${i.shield_block.value} Block`);
+    for (const s of i.stats || []) add(shownText(s) || `+${s.value} ${(s.type && s.type.name) || ""}`);
+    for (const e of i.enchantments || []) add(e.display_string, "green");
+    for (const s of i.spells || []) add(s.description, "green");
+    add(shownText(i.durability));
+    for (const r of Object.values(i.requirements || {})) add(shownText(r));
+    if (i.set) {
+      add(i.set.display_string, "gold gap");
+      for (const e of i.set.effects || []) add(e.display_string, e.is_active ? "green" : "grey");
+    }
+    if (i.description) add(`"${i.description}"`, "gold");
+    const price = i.sell_price && i.sell_price.display_strings;
+    if (price) {
+      const coins = [[price.gold, "g"], [price.silver, "s"], [price.copper, "c"]].filter(([n]) => Number(n) > 0).map(([n, unit]) => n + unit);
+      if (coins.length) add(`Sell price: ${coins.join(" ")}`, "grey gap");
+    }
+    return `
+      <div class="item-box" style="--q:${QUALITY[i.quality && i.quality.type] || "#fff"}">
+        <div class="item-name">${esc(i.name || "")}</div>
+        ${lines.join("") || `<div class="grey">No details for this piece</div>`}
+        <div class="item-foot">${esc((i.slot && i.slot.name) || "")} · tap anywhere to close</div>
+      </div>`;
+  }
+
+  function openItem(index) {
+    const item = wowGearItems()[index];
+    if (!item) return;
+    if (!pinned) holdCurrentPage({ type: "wowgear" });
+    itemOpen = true;
+    document.body.classList.add("iteming");
+    $("item").innerHTML = itemTipHtml(item);
+  }
+  function closeItem() {
+    itemOpen = false;
+    document.body.classList.remove("iteming");
+    $("item").innerHTML = "";
+  }
+
   function wowGearScene() {
     const c = wowChar();
-    const items = ((wowState.gear && wowState.gear.equipped_items) || []).filter((i) => !/TABARD|SHIRT/.test(i.slot && i.slot.type));
+    const items = wowGearItems();
     return `
       <div class="view info-view wide game-wow" style="--accent:${c.color}">
         <h2>${esc(c.name)}'s gear <span class="sub">${c.ilvl ? `item level ${c.ilvl} · ` : ""}${items.length} items equipped</span></h2>
         <div class="wow-gear">
-          ${items.map((i) => `
-            <div class="gi" style="--q:${QUALITY[i.quality && i.quality.type] || "#fff"}">
+          ${items.map((i, n) => `
+            <div class="gi" data-gear="${n}" style="--q:${QUALITY[i.quality && i.quality.type] || "#fff"}">
               <span class="sl">${esc((i.slot && i.slot.name) || "")}</span>
               <span class="nm">${esc(i.name || "")}</span>
               <span class="il">${i.level && i.level.value ? i.level.value : ""}</span>
